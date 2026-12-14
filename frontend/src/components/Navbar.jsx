@@ -1,57 +1,64 @@
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { Trophy, CalendarDays, TableProperties, Activity } from 'lucide-react';
+import { CalendarDays, GitBranch, Trophy } from 'lucide-react';
 import { AnimatedTabs } from './ui/AnimatedTabs';
+import { TactiqLogo } from './ui/TactiqLogo';
 
 const NAV_TABS = [
   { id: '/', label: 'Fixtures', icon: CalendarDays },
-  { id: '/standings', label: 'Standings', icon: TableProperties },
-  { id: '/status', label: 'Pipeline Status', icon: Activity },
+  { id: '/standings', label: 'Standings', icon: Trophy },
 ];
 
 export const Navbar = () => {
   const location = useLocation();
   const navigate = useNavigate();
 
-  const activeRoute =
-    location.pathname.startsWith('/standings')
-      ? '/standings'
-      : location.pathname.startsWith('/status')
-        ? '/status'
-        : '/';
+  const onStatusPage = location.pathname.startsWith('/status');
+  const activeRoute = location.pathname.startsWith('/standings')
+    ? '/standings'
+    : onStatusPage
+      ? ''
+      : '/';
 
   return (
-    <header className="sticky top-0 z-40 border-b border-white/[0.08] bg-[#09090b]/85 backdrop-blur-xl">
-      <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
-        <Link to="/" className="group flex items-center gap-3">
-          <div className="relative flex h-9 w-9 items-center justify-center rounded-xl border border-amber-300/25 bg-amber-300/10 transition-transform duration-300 group-hover:scale-105">
-            <Trophy className="h-4.5 w-4.5 text-amber-300" />
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="font-display text-xl font-bold tracking-tight text-white">
-              Tactiq<span className="text-amber-300">AI</span>
-            </span>
-            <span className="hidden rounded-md border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] font-medium text-zinc-400 sm:inline-block">
-              PL 26/27
-            </span>
-          </div>
-        </Link>
+    <header className="sticky top-0 z-40 border-b border-white/[0.07] bg-[#08090c]/88 backdrop-blur-xl">
+      <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-2.5 sm:px-6">
+        <div className="flex items-center gap-5 sm:gap-7">
+          <Link to="/" className="group flex items-center gap-2.5 shrink-0">
+            <TactiqLogo className="h-8 w-8 transition-transform duration-200 group-hover:scale-105" />
+            <div className="flex items-center gap-2">
+              <span className="font-display text-lg font-bold tracking-tight text-white">
+                Tactiq
+              </span>
+              <span className="hidden rounded border border-white/[0.08] bg-white/[0.03] px-1.5 py-0.5 font-mono text-[10px] font-medium text-zinc-400 sm:inline-block">
+                PL 26/27
+              </span>
+            </div>
+          </Link>
 
-        <nav className="no-scrollbar overflow-x-auto">
-          <AnimatedTabs
-            tabs={NAV_TABS}
-            activeTab={activeRoute}
-            onChange={(route) => navigate(route)}
-            layoutId="navbar-route-pill"
-            size="sm"
-          />
-        </nav>
-
-        <div className="hidden items-center gap-2 rounded-full border border-white/10 bg-zinc-900/90 px-3 py-1.5 lg:flex">
-          <span className="h-2 w-2 rounded-full bg-amber-300" />
-          <span className="font-mono text-[11px] font-medium text-zinc-300">
-            Neon Postgres • Tool Agent
-          </span>
+          <nav className="no-scrollbar overflow-x-auto">
+            <AnimatedTabs
+              tabs={NAV_TABS}
+              activeTab={activeRoute}
+              onChange={(route) => navigate(route)}
+              layoutId="navbar-route-pill"
+              size="md"
+            />
+          </nav>
         </div>
+
+        <Link
+          to="/status"
+          className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+            onStatusPage
+              ? 'border-amber-300/40 bg-amber-300/12 text-amber-200'
+              : 'border-white/[0.08] bg-white/[0.02] text-zinc-400 hover:border-white/20 hover:text-zinc-200'
+          }`}
+          title="Ingestion Pipelines & Data Freshness"
+        >
+          <GitBranch className="h-3 w-3 text-amber-300/80" />
+          <span className="hidden sm:inline">Ingestion Pipelines</span>
+          <span className="sm:hidden">Pipelines</span>
+        </Link>
       </div>
     </header>
   );

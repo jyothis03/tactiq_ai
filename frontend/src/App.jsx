@@ -20,10 +20,10 @@ function App() {
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </main>
-        <footer className="border-t border-white/[0.06] bg-zinc-950/60 py-5 text-center text-xs text-zinc-500">
-          <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-2 px-4 sm:flex-row sm:px-6">
-            <span>TactiqAI • 2026/27 Premier League Pre-Match Analysis</span>
-            <span>Football data provided by the Football-Data.org API</span>
+        <footer className="border-t border-white/[0.06] bg-[#08090c] py-5 text-xs text-zinc-500">
+          <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-2 px-4 sm:flex-row sm:px-6">
+            <span>Tactiq • 2026/27 Premier League</span>
+            <span>Match &amp; standings data provided by Football-Data.org</span>
           </div>
         </footer>
       </div>

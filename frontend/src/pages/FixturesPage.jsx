@@ -1,42 +1,39 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { motion } from 'motion/react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
   AlertTriangle,
-  ArrowUpRight,
-  Calendar,
-  CheckCircle2,
+  CalendarDays,
+  ChevronRight,
   Clock,
+  FileCheck2,
   RefreshCw,
   Search,
-  Sparkles,
   X,
 } from 'lucide-react';
 import { fetchFixtures } from '../services/api';
-import { SpotlightCard } from '../components/ui/SpotlightCard';
-import { BorderBeam } from '../components/ui/BorderBeam';
 import { TeamCrest } from '../components/ui/TeamCrest';
 import { AnimatedTabs } from '../components/ui/AnimatedTabs';
 
 const VIEW_TABS = [
   { id: 'upcoming', label: 'Upcoming' },
   { id: 'results', label: 'Results' },
-  { id: 'all', label: 'Full Season' },
+  { id: 'all', label: 'Season' },
 ];
 
 const formatKickoff = (iso) => {
   const d = new Date(iso);
   return {
-    date: d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }),
-    time: d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
+    shortDate: d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
+    dayLabel: d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }),
+    time: d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false }),
   };
 };
 
 const formatRelative = (iso) => {
-  if (!iso) return 'Never';
+  if (!iso) return null;
   const diffMin = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
-  if (diffMin < 1) return 'Just now';
+  if (diffMin < 1) return 'just now';
   if (diffMin < 60) return `${diffMin}m ago`;
   const hrs = Math.round(diffMin / 60);
   if (hrs < 48) return `${hrs}h ago`;
@@ -45,12 +42,22 @@ const formatRelative = (iso) => {
 
 export const FixturesPage = () => {
   const navigate = useNavigate();
-  const [view, setView] = useState('upcoming');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialSearch = searchParams.get('search') || '';
+  const initialView = ['upcoming', 'results', 'all'].includes(searchParams.get('view'))
+    ? searchParams.get('view')
+    : 'upcoming';
+
+  const [view, setView] = useState(initialView);
   const [selectedMatchday, setSelectedMatchday] = useState('ALL');
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(initialSearch);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+
+  useEffect(() => {
+    document.title = 'Fixtures — Tactiq';
+  }, []);
 
   const reloadFixtures = async (nextView = view, nextMd = selectedMatchday, nextSearch = search) => {
     setLoading(true);
@@ -71,7 +78,7 @@ export const FixturesPage = () => {
 
   useEffect(() => {
     let cancelled = false;
-    fetchFixtures({ view: 'upcoming' })
+    fetchFixtures({ view: initialView, search: initialSearch })
       .then((res) => {
         if (cancelled) return;
         setData(res);
@@ -85,11 +92,20 @@ export const FixturesPage = () => {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [initialView, initialSearch]);
+
+  const syncQueryParams = (nextView, nextSearch) => {
+    const next = {};
+    if (nextView && nextView !== 'upcoming') next.view = nextView;
+    if (nextSearch.trim()) next.search = nextSearch.trim();
+    setSearchParams(next, { replace: true });
+  };
 
   const handleViewChange = (nextView) => {
     setView(nextView);
-    reloadFixtures(nextView, selectedMatchday, search);
+    setSelectedMatchday('ALL');
+    syncQueryParams(nextView, search);
+    reloadFixtures(nextView, 'ALL', search);
   };
 
   const handleMatchdayChange = (md) => {
@@ -99,7 +115,14 @@ export const FixturesPage = () => {
 
   const handleSearchSubmit = (e) => {
     e.preventDefault();
+    syncQueryParams(view, search);
     reloadFixtures(view, selectedMatchday, search);
+  };
+
+  const clearSearch = () => {
+    setSearch('');
+    syncQueryParams(view, '');
+    reloadFixtures(view, selectedMatchday, '');
   };
 
   const groupedFixtures = useMemo(() => {
@@ -115,260 +138,304 @@ export const FixturesPage = () => {
 
   const freshness = data?.freshness;
   const matchdays = data?.matchdays || [];
+  const relativeUpdated = formatRelative(freshness?.last_successful_refresh);
 
   return (
-    <div className="mx-auto max-w-7xl px-4 py-8 pb-16 sm:px-6">
-      {/* Header & Freshness Strip */}
-      <div className="mb-6 flex flex-col justify-between gap-4 md:flex-row md:items-end">
-        <div>
-          <span className="font-mono text-xs font-semibold uppercase tracking-widest text-amber-300">
-            2026/27 Premier League
-          </span>
-          <h1 className="mt-1 font-display text-3xl font-bold text-white sm:text-4xl">
-            Match Calendar &amp; Pre-Match Briefs
-          </h1>
+    <div className="mx-auto max-w-6xl px-4 py-7 pb-16 sm:px-6">
+      {/* Minimal Header */}
+      <div className="mb-6 flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+        <div className="flex items-center gap-3.5">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-amber-300/20 bg-amber-300/[0.08] text-amber-300">
+            <CalendarDays className="h-5 w-5" />
+          </div>
+          <div>
+            <p className="font-mono text-[11px] font-medium uppercase tracking-wider text-zinc-400">
+              Premier League · 2026/27
+            </p>
+            <h1 className="font-display text-2xl font-bold text-white sm:text-3xl">Fixtures</h1>
+          </div>
         </div>
 
         {freshness && (
           <Link
             to="/status"
-            className={`inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 font-mono text-xs transition-colors ${
+            className={`inline-flex w-fit items-center gap-1.5 rounded-full border px-3 py-1 font-mono text-[11px] transition-colors ${
               freshness.is_stale
-                ? 'border-amber-400/35 bg-amber-400/10 text-amber-200 hover:bg-amber-400/20'
-                : 'border-white/10 bg-zinc-900/80 text-zinc-300 hover:border-white/25'
+                ? 'border-amber-400/35 bg-amber-400/10 text-amber-200'
+                : 'border-white/[0.08] bg-white/[0.02] text-zinc-400 hover:border-white/20 hover:text-zinc-200'
             }`}
           >
             {freshness.is_stale ? (
-              <AlertTriangle className="h-3.5 w-3.5 text-amber-300" />
+              <AlertTriangle className="h-3 w-3 text-amber-300" />
             ) : (
-              <Clock className="h-3.5 w-3.5 text-amber-300" />
+              <Clock className="h-3 w-3 text-zinc-500" />
             )}
-            <span>
-              {freshness.last_successful_refresh
-                ? `Data refreshed ${formatRelative(freshness.last_successful_refresh)}`
-                : 'No refresh recorded'}
-            </span>
+            <span>{relativeUpdated ? `Updated ${relativeUpdated}` : 'No sync yet'}</span>
           </Link>
         )}
       </div>
 
-      {/* Filter Bar */}
-      <div className="mb-6 rounded-2xl border border-white/[0.08] bg-zinc-900/75 p-4 backdrop-blur-xl">
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-          <AnimatedTabs
-            tabs={VIEW_TABS}
-            activeTab={view}
-            onChange={handleViewChange}
-            layoutId="fixtures-view-pill"
-            size="sm"
-          />
+      {/* Controls Bar */}
+      <div className="mb-6 flex flex-col gap-3 rounded-2xl border border-white/[0.07] bg-[#0d0f14] p-3 sm:flex-row sm:items-center sm:justify-between">
+        <AnimatedTabs
+          tabs={VIEW_TABS}
+          activeTab={view}
+          onChange={handleViewChange}
+          layoutId="fixtures-view-pill"
+          size="sm"
+        />
 
-          <div className="flex flex-wrap items-center gap-2.5">
-            <select
-              value={selectedMatchday}
-              onChange={(e) => handleMatchdayChange(e.target.value)}
-              aria-label="Filter by matchday"
-              className="cursor-pointer rounded-xl border border-white/10 bg-zinc-950/80 px-3 py-2 text-xs font-medium text-zinc-200 focus:border-amber-300/50 focus:outline-none"
-            >
-              <option value="ALL">All Matchdays ({matchdays.length || 38})</option>
-              {matchdays.map((md) => (
-                <option key={md} value={String(md)}>
-                  Matchday {md}
-                </option>
-              ))}
-            </select>
+        <div className="flex flex-1 flex-wrap items-center justify-end gap-2">
+          <select
+            value={selectedMatchday}
+            onChange={(e) => handleMatchdayChange(e.target.value)}
+            aria-label="Filter by matchday"
+            className="cursor-pointer rounded-xl border border-white/[0.08] bg-[#08090c] px-3 py-1.5 text-xs font-medium text-zinc-200 focus:border-amber-300/40 focus:outline-none"
+          >
+            <option value="ALL">All Matchdays ({matchdays.length || 38})</option>
+            {matchdays.map((md) => (
+              <option key={md} value={String(md)}>
+                Matchday {md}
+              </option>
+            ))}
+          </select>
 
-            <form onSubmit={handleSearchSubmit} className="relative flex-1 min-w-[220px] sm:w-72">
-              <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-zinc-400" />
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Filter by club or venue..."
-                className="w-full rounded-xl border border-white/10 bg-zinc-950/80 py-2 pr-8 pl-9 text-xs text-white placeholder-zinc-500 focus:border-amber-300/50 focus:outline-none"
-              />
-              {search && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSearch('');
-                    reloadFixtures(view, selectedMatchday, '');
-                  }}
-                  className="absolute top-1/2 right-2.5 -translate-y-1/2 cursor-pointer text-zinc-400 hover:text-white"
-                  aria-label="Clear search"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              )}
-            </form>
-          </div>
+          <form onSubmit={handleSearchSubmit} className="relative min-w-[190px] flex-1 sm:max-w-xs">
+            <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search club or stadium..."
+              className="w-full rounded-xl border border-white/[0.08] bg-[#08090c] py-1.5 pr-8 pl-8.5 text-xs text-white placeholder-zinc-500 focus:border-amber-300/40 focus:outline-none"
+            />
+            {search && (
+              <button
+                type="button"
+                onClick={clearSearch}
+                className="absolute top-1/2 right-2.5 -translate-y-1/2 cursor-pointer text-zinc-500 hover:text-white"
+                aria-label="Clear search"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </form>
         </div>
       </div>
 
-      {/* Content */}
+      {/* Quick Matchday Chips */}
+      {matchdays.length > 1 && !loading && !error && (
+        <div className="no-scrollbar mb-5 flex items-center gap-1.5 overflow-x-auto pb-1">
+          <button
+            type="button"
+            onClick={() => handleMatchdayChange('ALL')}
+            className={`shrink-0 cursor-pointer rounded-lg border px-2.5 py-1 font-mono text-[11px] font-medium transition-colors ${
+              selectedMatchday === 'ALL'
+                ? 'border-amber-300/40 bg-amber-300/15 text-amber-200'
+                : 'border-white/[0.06] bg-white/[0.02] text-zinc-400 hover:border-white/15 hover:text-zinc-200'
+            }`}
+          >
+            All
+          </button>
+          {matchdays.slice(0, 14).map((md) => {
+            const active = String(selectedMatchday) === String(md);
+            return (
+              <button
+                key={md}
+                type="button"
+                onClick={() => handleMatchdayChange(String(md))}
+                className={`shrink-0 cursor-pointer rounded-lg border px-2.5 py-1 font-mono text-[11px] font-medium transition-colors ${
+                  active
+                    ? 'border-amber-300/40 bg-amber-300/15 text-amber-200'
+                    : 'border-white/[0.06] bg-white/[0.02] text-zinc-400 hover:border-white/15 hover:text-zinc-200'
+                }`}
+              >
+                MD {md}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Body */}
       {loading ? (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {Array.from({ length: 6 }).map((_, idx) => (
+        <div className="space-y-4">
+          {Array.from({ length: 3 }).map((_, idx) => (
             <div
               key={idx}
-              className="h-48 animate-pulse rounded-2xl border border-white/[0.08] bg-zinc-900/60 p-5"
+              className="h-44 animate-pulse rounded-2xl border border-white/[0.07] bg-[#0d0f14]"
             />
           ))}
         </div>
       ) : error ? (
-        <div className="mx-auto max-w-xl rounded-2xl border border-rose-500/30 bg-zinc-900/90 p-8 text-center">
-          <AlertCircle className="mx-auto mb-3 h-8 w-8 text-rose-400" />
-          <h2 className="font-display text-lg font-bold text-white">Unable to Load Fixtures</h2>
-          <p className="mt-1.5 text-sm text-zinc-400">{error}</p>
+        <div className="mx-auto max-w-lg rounded-2xl border border-rose-500/25 bg-[#0d0f14] p-8 text-center">
+          <AlertCircle className="mx-auto mb-3 h-7 w-7 text-rose-400" />
+          <h2 className="font-display text-lg font-semibold text-white">Unable to load fixtures</h2>
+          <p className="mt-1 text-xs text-zinc-400">{error}</p>
           <button
             type="button"
             onClick={() => reloadFixtures()}
-            className="mt-5 inline-flex cursor-pointer items-center gap-2 rounded-xl bg-zinc-100 px-4 py-2 text-sm font-semibold text-zinc-950"
+            className="mt-4 inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-zinc-100 px-4 py-2 text-xs font-semibold text-zinc-950"
           >
-            <RefreshCw className="h-4 w-4" />
+            <RefreshCw className="h-3.5 w-3.5" />
             Retry
           </button>
         </div>
       ) : !freshness?.has_data ? (
-        <div className="mx-auto max-w-2xl rounded-2xl border border-amber-300/25 bg-zinc-900/80 p-8 text-center">
-          <AlertTriangle className="mx-auto mb-3 h-8 w-8 text-amber-300" />
-          <h2 className="font-display text-xl font-bold text-white">
-            No Valid Fixture Import Available Yet
-          </h2>
-          <p className="mt-2 text-sm text-zinc-400">
-            Run the primary ingestion job to populate 2026/27 Premier League fixtures and verified
-            standings in PostgreSQL:
+        <div className="mx-auto max-w-lg rounded-2xl border border-white/[0.08] bg-[#0d0f14] p-8 text-center">
+          <CalendarDays className="mx-auto mb-3 h-7 w-7 text-amber-300" />
+          <h2 className="font-display text-lg font-semibold text-white">No fixtures loaded yet</h2>
+          <p className="mt-1 text-xs text-zinc-400">
+            Waiting for the primary schedule sync to populate 2026/27 Premier League fixtures.
           </p>
-          <pre className="mt-4 overflow-x-auto rounded-xl border border-white/10 bg-zinc-950 px-4 py-2.5 font-mono text-xs text-amber-200">
-            python -m backend.jobs.refresh sync-primary --season 2026
-          </pre>
           <Link
             to="/status"
-            className="mt-5 inline-flex items-center gap-2 rounded-xl bg-zinc-100 px-4 py-2 text-xs font-semibold text-zinc-950"
+            className="mt-4 inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.04] px-4 py-2 text-xs font-medium text-zinc-200 hover:bg-white/[0.08]"
           >
-            Inspect Pipeline Status
+            View Ingestion Pipelines
           </Link>
         </div>
       ) : groupedFixtures.length === 0 ? (
-        <div className="rounded-2xl border border-white/10 bg-zinc-900/60 py-14 text-center">
-          <p className="font-display text-lg font-semibold text-white">No matching fixtures found</p>
-          <p className="mt-1 text-sm text-zinc-400">
-            Try switching views or clearing your matchday/club filter.
-          </p>
+        <div className="rounded-2xl border border-white/[0.07] bg-[#0d0f14] py-12 text-center">
+          <p className="font-display text-base font-semibold text-white">No fixtures match your filter</p>
+          <p className="mt-1 text-xs text-zinc-500">Try clearing the search or choosing another matchday.</p>
         </div>
       ) : (
-        <div className="space-y-8">
+        <div className="space-y-6">
           {groupedFixtures.map(([groupLabel, items]) => (
-            <section key={groupLabel}>
-              <div className="mb-3 flex items-center justify-between border-b border-white/[0.06] pb-2">
-                <h2 className="font-display text-sm font-bold uppercase tracking-wider text-zinc-300">
+            <section
+              key={groupLabel}
+              className="overflow-hidden rounded-2xl border border-white/[0.07] bg-[#0d0f14]"
+            >
+              <div className="flex items-center justify-between border-b border-white/[0.06] bg-white/[0.015] px-4 py-2.5 sm:px-5">
+                <h2 className="font-display text-xs font-semibold uppercase tracking-wider text-zinc-200">
                   {groupLabel}
                 </h2>
-                <span className="font-mono text-xs text-zinc-500">{items.length} matches</span>
+                <span className="font-mono text-[11px] text-zinc-500">
+                  {items.length} {items.length === 1 ? 'match' : 'matches'}
+                </span>
               </div>
 
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+              <div className="grid grid-cols-1 divide-y divide-white/[0.05] lg:grid-cols-2 lg:divide-y-0">
                 {items.map((fx, idx) => {
                   const ko = formatKickoff(fx.utc_kickoff);
                   const isFinished = fx.status === 'FINISHED';
+                  const isLive = fx.status === 'IN_PLAY' || fx.status === 'PAUSED';
+                  const isPostponed = fx.status === 'POSTPONED' || fx.status === 'CANCELLED';
                   const hasScore = fx.home_score !== null && fx.away_score !== null;
 
+                  // Clean hairline border rules for 2-column grid
+                  const borderClasses = [
+                    idx >= 2 ? 'lg:border-t lg:border-white/[0.05]' : '',
+                    idx % 2 === 1 ? 'lg:border-l lg:border-white/[0.05]' : '',
+                  ].join(' ');
+
                   return (
-                    <motion.div
+                    <button
                       key={fx.id}
-                      initial={{ opacity: 0, y: 8 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{ duration: 0.2, delay: Math.min(idx * 0.02, 0.2) }}
+                      type="button"
+                      onClick={() => navigate(`/matches/${fx.id}`)}
+                      className={`group flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-3.5 text-left transition-colors hover:bg-white/[0.025] sm:px-5 ${borderClasses}`}
                     >
-                      <SpotlightCard
-                        onClick={() => navigate(`/matches/${fx.id}`)}
-                        className="flex h-full flex-col justify-between p-5"
-                      >
-                        {fx.has_saved_report && <BorderBeam size={150} duration={9} />}
-
-                        {/* Top meta */}
-                        <div className="flex items-center justify-between gap-2 text-xs">
-                          <div className="flex items-center gap-1.5 text-zinc-300">
-                            <Calendar className="h-3.5 w-3.5 text-amber-300" />
-                            <span>{ko.date}</span>
-                            <span className="text-zinc-600">•</span>
-                            <span className="font-mono text-zinc-400">{ko.time}</span>
+                      {/* Left: Time / Status */}
+                      <div className="w-16 shrink-0">
+                        {isLive ? (
+                          <div className="inline-flex items-center gap-1.5 rounded-md border border-emerald-400/35 bg-emerald-400/10 px-1.5 py-0.5 font-mono text-[10px] font-bold text-emerald-300">
+                            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
+                            LIVE
                           </div>
-
-                          <span
-                            className={`rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold ${
-                              isFinished
-                                ? 'border-white/10 bg-white/[0.04] text-zinc-300'
-                                : 'border-amber-300/25 bg-amber-300/10 text-amber-200'
-                            }`}
-                          >
-                            {fx.status}
-                          </span>
-                        </div>
-
-                        {/* Teams */}
-                        <div className="my-5 grid grid-cols-[1fr_auto_1fr] items-center gap-3">
-                          <div className="flex flex-col items-center gap-2 text-center">
-                            <TeamCrest team={fx.home_team} size="md" />
-                            <div className="w-full">
-                              <p className="truncate font-display text-sm font-bold text-white sm:text-base">
-                                {fx.home_team.short_name}
-                              </p>
-                              {fx.home_team.rank && (
-                                <span className="font-mono text-[10px] text-zinc-500">
-                                  #{fx.home_team.rank}
-                                </span>
-                              )}
-                            </div>
+                        ) : isFinished ? (
+                          <div>
+                            <span className="block font-mono text-[11px] font-semibold text-zinc-300">
+                              FT
+                            </span>
+                            <span className="block font-mono text-[10px] text-zinc-500">
+                              {ko.shortDate}
+                            </span>
                           </div>
+                        ) : isPostponed ? (
+                          <div>
+                            <span className="block font-mono text-[10px] font-semibold text-rose-300">
+                              {fx.status.slice(0, 4)}
+                            </span>
+                            <span className="block font-mono text-[10px] text-zinc-500">
+                              {ko.shortDate}
+                            </span>
+                          </div>
+                        ) : (
+                          <div>
+                            <span className="block tabular-nums font-mono text-xs font-semibold text-zinc-200">
+                              {ko.time}
+                            </span>
+                            <span className="block font-mono text-[10px] text-zinc-500">
+                              {ko.shortDate}
+                            </span>
+                          </div>
+                        )}
+                      </div>
 
-                          <div className="flex flex-col items-center">
-                            {isFinished && hasScore ? (
-                              <div className="rounded-lg border border-white/15 bg-zinc-950/80 px-3 py-1 font-mono text-lg font-bold text-white">
-                                {fx.home_score} - {fx.away_score}
-                              </div>
-                            ) : (
-                              <div className="flex h-8 w-8 items-center justify-center rounded-full border border-white/10 bg-white/[0.03] font-mono text-[11px] font-semibold text-zinc-500">
-                                VS
-                              </div>
+                      {/* Center: Matchup */}
+                      <div className="grid min-w-0 flex-1 grid-cols-[1fr_auto_1fr] items-center gap-2.5 sm:gap-3">
+                        <div className="flex min-w-0 items-center justify-end gap-2">
+                          <div className="min-w-0 text-right">
+                            <span className="block truncate text-xs font-semibold text-zinc-100 group-hover:text-white sm:text-sm">
+                              {fx.home_team.short_name}
+                            </span>
+                            {fx.home_team.rank && (
+                              <span className="block font-mono text-[10px] text-zinc-500">
+                                #{fx.home_team.rank}
+                              </span>
                             )}
                           </div>
-
-                          <div className="flex flex-col items-center gap-2 text-center">
-                            <TeamCrest team={fx.away_team} size="md" />
-                            <div className="w-full">
-                              <p className="truncate font-display text-sm font-bold text-white sm:text-base">
-                                {fx.away_team.short_name}
-                              </p>
-                              {fx.away_team.rank && (
-                                <span className="font-mono text-[10px] text-zinc-500">
-                                  #{fx.away_team.rank}
-                                </span>
-                              )}
-                            </div>
-                          </div>
+                          <TeamCrest team={fx.home_team} size="sm" />
                         </div>
 
-                        {/* Footer */}
-                        <div className="flex items-center justify-between border-t border-white/[0.07] pt-3">
-                          {fx.has_saved_report ? (
-                            <span className="inline-flex items-center gap-1 font-mono text-[11px] text-amber-200">
-                              <CheckCircle2 className="h-3.5 w-3.5 text-amber-300" />
-                              Saved report ready
+                        <div className="flex shrink-0 items-center justify-center">
+                          {(isFinished || isLive) && hasScore ? (
+                            <span
+                              className={`tabular-nums rounded-lg border px-2.5 py-1 font-mono text-xs font-bold sm:text-sm ${
+                                isLive
+                                  ? 'border-emerald-400/35 bg-emerald-400/10 text-emerald-200'
+                                  : 'border-white/10 bg-[#08090c] text-white'
+                              }`}
+                            >
+                              {fx.home_score} - {fx.away_score}
                             </span>
                           ) : (
-                            <span className="inline-flex items-center gap-1 font-mono text-[11px] text-zinc-500">
-                              <Sparkles className="h-3 w-3" />
-                              Pre-match preview
+                            <span className="w-7 text-center font-mono text-[11px] font-medium text-zinc-500">
+                              vs
                             </span>
                           )}
-
-                          <span className="inline-flex items-center gap-1 font-display text-xs font-semibold text-zinc-200 group-hover:text-amber-200">
-                            Open Match <ArrowUpRight className="h-3.5 w-3.5" />
-                          </span>
                         </div>
-                      </SpotlightCard>
-                    </motion.div>
+
+                        <div className="flex min-w-0 items-center gap-2">
+                          <TeamCrest team={fx.away_team} size="sm" />
+                          <div className="min-w-0 text-left">
+                            <span className="block truncate text-xs font-semibold text-zinc-100 group-hover:text-white sm:text-sm">
+                              {fx.away_team.short_name}
+                            </span>
+                            {fx.away_team.rank && (
+                              <span className="block font-mono text-[10px] text-zinc-500">
+                                #{fx.away_team.rank}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Right: Brief Ready / Chevron */}
+                      <div className="flex w-10 shrink-0 items-center justify-end gap-1.5">
+                        {fx.has_saved_report && (
+                          <span
+                            title="Match outlook saved"
+                            className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-amber-300/25 bg-amber-300/10 text-amber-300"
+                          >
+                            <FileCheck2 className="h-3.5 w-3.5" />
+                          </span>
+                        )}
+                        <ChevronRight className="h-4 w-4 text-zinc-600 transition-transform group-hover:translate-x-0.5 group-hover:text-zinc-300" />
+                      </div>
+                    </button>
                   );
                 })}
               </div>
