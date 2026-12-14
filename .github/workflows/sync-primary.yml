@@ -32,4 +32,15 @@ jobs:
             echo "Missing FOOTBALL_DATA_API_KEY secret."
             exit 1
           fi
-          python -m backend.jobs.refresh sync-primary --season 2026
+          set -o pipefail
+          if ! python -m backend.jobs.refresh sync-primary --season 2026 2>&1 | tee /tmp/refresh.log; then
+            ERR_LINE=$(grep -E '(Error|Exception|sqlalchemy\.|psycopg\.|httpx\.):' /tmp/refresh.log | tail -n 1 || true)
+            if [ -z "$ERR_LINE" ]; then
+              ERR_LINE=$(grep -v '^$' /tmp/refresh.log | tail -n 1 || true)
+            fi
+            ERR_LINE=$(printf '%s' "$ERR_LINE" | sed -E 's#://[^@[:space:]]+@#://***@#g')
+            if [ -n "$ERR_LINE" ]; then
+              echo "::error::$ERR_LINE"
+            fi
+            exit 1
+          fi
