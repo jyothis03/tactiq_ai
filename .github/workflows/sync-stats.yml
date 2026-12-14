@@ -1,0 +1,26 @@
+name: Sync StrikerAPI Team Stats
+
+on:
+  schedule:
+    - cron: "0 11 * * 1,4"
+  workflow_dispatch:
+
+jobs:
+  sync-stats:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install backend dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run StrikerAPI enrichment refresh
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DATABASE_URL_UNPOOLED: ${{ secrets.DATABASE_URL_UNPOOLED }}
+          STRIKER_API_KEY: ${{ secrets.STRIKER_API_KEY }}
+        run: python -m backend.jobs.refresh sync-stats --season 2026

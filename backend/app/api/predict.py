@@ -1,11 +1,32 @@
-from fastapi import APIRouter, HTTPException
-from backend.app.services.data_service import get_all_matches, get_match_by_id, get_all_teams, get_all_venues
-from backend.app.services.ai_service import get_match_prediction
-import redis
-import json
-from backend.app.core.config import settings
+"""FastAPI endpoints for fixtures, standings, ingestion status, and on-demand match reports."""
 
-router = APIRouter(prefix="/api/v1", tags=["predictions"])
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+
+import redis
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from backend.app.core.config import settings
+from backend.app.db.models import MatchReport
+from backend.app.db.session import get_db
+from backend.app.services.ai_service import (
+    InsufficientEvidenceError,
+    PredictionEngineUnavailableError,
+    generate_pre_match_report,
+)
+from backend.app.services.football_service import (
+    compute_match_data_fingerprint,
+    get_fixtures_list,
+    get_ingestion_status_payload,
+    get_match_detail_payload,
+    get_standings_payload,
+)
+
+router = APIRouter(prefix="/api/v1", tags=["football-analytics"])
 
 redis_client = redis.Redis.from_url(
     settings.redis_url,
@@ -13,69 +34,118 @@ redis_client = redis.Redis.from_url(
     socket_connect_timeout=1,
     socket_timeout=1,
 )
-
-# In-process fallback cache when Redis is not running locally
-_MEMORY_CACHE: dict[int, dict] = {}
+_MEMORY_REPORT_CACHE: dict[str, dict] = {}
 
 
-@router.get("/matches")
-def get_matches():
-    matches = get_all_matches()
-    return {"matches": matches}
+def _cache_key(match_id: int, fingerprint: str) -> str:
+    return f"report:match:{match_id}:{fingerprint}"
 
 
-@router.get("/match/{match_id}")
-def get_match_detail(match_id: int):
-    match = get_match_by_id(match_id)
-    if not match:
-        raise HTTPException(status_code=404, detail=f"Match with ID {match_id} not found")
-    return match
+@router.get("/fixtures")
+def list_fixtures(
+    view: str = Query("upcoming", pattern="^(upcoming|results|all)$"),
+    matchday: int | None = Query(None, ge=1, le=38),
+    search: str | None = Query(None),
+    db: Session = Depends(get_db),
+):
+    return get_fixtures_list(db, view=view, matchday=matchday, search=search)
 
 
-@router.get("/teams")
-def get_teams():
-    """Returns the list of all teams and their stats"""
-    return {"teams": get_all_teams()}
+@router.get("/matches/{match_id}")
+def get_match_detail(match_id: int, db: Session = Depends(get_db)):
+    payload = get_match_detail_payload(db, match_id)
+    if payload is None:
+        raise HTTPException(status_code=404, detail=f"Match {match_id} not found")
+    return payload
 
 
-@router.get("/venues")
-def get_venues():
-    """Returns the list of all venues and their climate/altitude"""
-    return {"venues": get_all_venues()}
+@router.post("/matches/{match_id}/analyze")
+def analyze_match(
+    match_id: int,
+    force: bool = Query(False),
+    db: Session = Depends(get_db),
+):
+    detail = get_match_detail_payload(db, match_id)
+    if detail is None:
+        raise HTTPException(status_code=404, detail=f"Match {match_id} not found")
 
+    fingerprint = detail["data_fingerprint"]
+    c_key = _cache_key(match_id, fingerprint)
 
-@router.get("/predict")
-def predict_match(match_id: int):
-    """Predicts a match using Gemini AI (with Tavily+Groq fallback) and caches results."""
-    if not get_match_by_id(match_id):
-        raise HTTPException(status_code=404, detail=f"Match with ID {match_id} not found")
+    if not force:
+        if detail["saved_report"] is not None:
+            return detail["saved_report"]
 
-    cache_key = f"prediction:match:{match_id}"
+        try:
+            cached = redis_client.get(c_key)
+            if cached:
+                return json.loads(cached)
+        except redis.exceptions.RedisError:
+            if c_key in _MEMORY_REPORT_CACHE:
+                return _MEMORY_REPORT_CACHE[c_key]
 
     try:
-        cached_result = redis_client.get(cache_key)
-        if cached_result:
-            print(f"Cache HIT! Loading match {match_id} from Redis.")
-            return json.loads(cached_result)
-    except redis.exceptions.RedisError:
-        if match_id in _MEMORY_CACHE:
-            print(f"Memory Cache HIT! Loading match {match_id}.")
-            return _MEMORY_CACHE[match_id]
+        generated = generate_pre_match_report(db, match_id)
+    except InsufficientEvidenceError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except PredictionEngineUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
 
-    print(f"Cache MISS! Generating match {match_id} prediction...")
-    prediction = get_match_prediction(match_id)
-
-    if not prediction:
-        raise HTTPException(
-            status_code=503,
-            detail="AI prediction engines are currently unavailable or rate-limited. Please try again shortly.",
+    existing = db.scalar(
+        select(MatchReport).where(
+            MatchReport.fixture_id == match_id,
+            MatchReport.data_fingerprint == generated["data_fingerprint"],
         )
+    )
+    now_ts = datetime.now(timezone.utc)
+    if existing is not None:
+        existing.report_json = generated["report"]
+        existing.evidence_json = generated["evidence"]
+        existing.model_used = generated["model_used"]
+        existing.data_as_of = generated["data_as_of"]
+        existing.generated_at = now_ts
+        record = existing
+    else:
+        record = MatchReport(
+            fixture_id=match_id,
+            data_fingerprint=generated["data_fingerprint"],
+            status="READY",
+            report_json=generated["report"],
+            evidence_json=generated["evidence"],
+            model_used=generated["model_used"],
+            data_as_of=generated["data_as_of"],
+            generated_at=now_ts,
+        )
+        db.add(record)
 
-    _MEMORY_CACHE[match_id] = prediction
+    db.commit()
+    db.refresh(record)
+
+    response_payload = {
+        "id": record.id,
+        "fixture_id": record.fixture_id,
+        "data_fingerprint": record.data_fingerprint,
+        "model_used": record.model_used,
+        "data_as_of": record.data_as_of.isoformat() if record.data_as_of else None,
+        "generated_at": record.generated_at.isoformat(),
+        "report": record.report_json,
+        "evidence": record.evidence_json,
+    }
+
+    _MEMORY_REPORT_CACHE[c_key] = response_payload
     try:
-        redis_client.setex(name=cache_key, time=86400, value=json.dumps(prediction))
-        print(f"Saved match {match_id} to Redis cache.")
+        redis_client.setex(name=c_key, time=86400, value=json.dumps(response_payload))
     except redis.exceptions.RedisError:
         pass
 
-    return prediction
+    return response_payload
+
+
+@router.get("/standings")
+def list_standings(db: Session = Depends(get_db)):
+    return get_standings_payload(db)
+
+
+@router.get("/ingestion/status")
+def ingestion_status(db: Session = Depends(get_db)):
+    return get_ingestion_status_payload(db)

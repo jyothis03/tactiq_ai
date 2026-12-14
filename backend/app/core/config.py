@@ -1,4 +1,4 @@
-from pydantic_settings import BaseSettings
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
@@ -9,8 +9,16 @@ class Settings(BaseSettings):
     redis_url: str = "redis://localhost:6379"
     allowed_origins: str = ""
 
-    class Config:
-        env_file = ".env"
+    # Phase 1: PostgreSQL (Neon) and football data providers
+    database_url: str = ""
+    database_url_unpooled: str = ""
+    football_data_api_key: str = ""
+    striker_api_key: str = ""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        extra="ignore",
+    )
 
 
 settings = Settings()

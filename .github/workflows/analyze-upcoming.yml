@@ -1,0 +1,42 @@
+name: Pre-Analyze Matches Within 24 Hours
+
+on:
+  schedule:
+    # Runs every 6 hours (15 min after sync-primary so fresh standings/results are already published)
+    # Adjust the hour step (e.g. */4 or */2) to change cadence
+    - cron: "15 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      window_hours:
+        description: "Lookahead window in hours before kickoff"
+        required: false
+        default: "24"
+      max_matches:
+        description: "Max reports to generate per run"
+        required: false
+        default: "12"
+
+jobs:
+  analyze-upcoming:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install backend dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run 24h upcoming match analysis job
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DATABASE_URL_UNPOOLED: ${{ secrets.DATABASE_URL_UNPOOLED }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+        run: >
+          python -m backend.jobs.refresh analyze-upcoming
+          --season 2026
+          --window-hours "${{ github.event.inputs.window_hours || '24' }}"
+          --max-matches "${{ github.event.inputs.max_matches || '12' }}"

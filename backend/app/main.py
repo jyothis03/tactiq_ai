@@ -5,9 +5,9 @@ from backend.app.api.predict import router as predict_router
 from backend.app.core.config import settings
 
 app = FastAPI(
-    title="World Cup AI Tactical Predictor",
-    description="AI-powered tactical predictions for World Cup matches",
-    version="0.1.0",
+    title="TactiqAI — Premier League Pre-Match Intelligence",
+    description="Scheduled football ingestion in PostgreSQL + tool-calling LLM pre-match reports",
+    version="0.2.0",
 )
 
 default_origins = [
@@ -34,7 +34,7 @@ app.include_router(predict_router)
 
 @app.api_route("/", methods=["GET", "HEAD"])
 async def root():
-    return {"status": "online", "message": "World Cup Predictor API is running"}
+    return {"status": "online", "message": "TactiqAI Premier League API is running"}
 
 
 @app.api_route("/health", methods=["GET", "HEAD"])

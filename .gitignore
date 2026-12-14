@@ -7,3 +7,4 @@ dist/
 .netlify/
 *.log
 prediction_output_debug.json
+.neon
