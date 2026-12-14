@@ -23,4 +23,13 @@ jobs:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           DATABASE_URL_UNPOOLED: ${{ secrets.DATABASE_URL_UNPOOLED }}
           STRIKER_API_KEY: ${{ secrets.STRIKER_API_KEY }}
-        run: python -m backend.jobs.refresh sync-stats --season 2026
+        run: |
+          if [ -z "$DATABASE_URL" ] && [ -z "$DATABASE_URL_UNPOOLED" ]; then
+            echo "Missing DATABASE_URL / DATABASE_URL_UNPOOLED secret."
+            exit 1
+          fi
+          if [ -z "$STRIKER_API_KEY" ]; then
+            echo "Missing STRIKER_API_KEY secret."
+            exit 1
+          fi
+          python -m backend.jobs.refresh sync-stats --season 2026

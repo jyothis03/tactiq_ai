@@ -35,8 +35,12 @@ jobs:
           DATABASE_URL_UNPOOLED: ${{ secrets.DATABASE_URL_UNPOOLED }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-        run: >
-          python -m backend.jobs.refresh analyze-upcoming
-          --season 2026
-          --window-hours "${{ github.event.inputs.window_hours || '24' }}"
-          --max-matches "${{ github.event.inputs.max_matches || '12' }}"
+        run: |
+          if [ -z "$DATABASE_URL" ] && [ -z "$DATABASE_URL_UNPOOLED" ]; then
+            echo "Missing DATABASE_URL / DATABASE_URL_UNPOOLED secret."
+            exit 1
+          fi
+          python -m backend.jobs.refresh analyze-upcoming \
+            --season 2026 \
+            --window-hours "${{ github.event.inputs.window_hours || '24' }}" \
+            --max-matches "${{ github.event.inputs.max_matches || '12' }}"
