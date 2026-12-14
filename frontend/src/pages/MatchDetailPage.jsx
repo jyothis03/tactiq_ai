@@ -451,18 +451,9 @@ export const MatchDetailPage = () => {
               icon={Compass}
               title="Pre-Match Outlook"
               right={
-                <div className="flex items-center gap-2.5">
-                  <span className="hidden font-mono text-[11px] text-zinc-500 sm:inline">
-                    Updated {new Date(saved_report.generated_at).toLocaleDateString()}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => handleAnalyze(true)}
-                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 py-1 text-[11px] font-medium text-zinc-300 hover:border-white/20 hover:text-white"
-                  >
-                    <RefreshCw className="h-3 w-3" /> Refresh
-                  </button>
-                </div>
+                <span className="font-mono text-[11px] text-zinc-500">
+                  Updated {new Date(saved_report.generated_at).toLocaleDateString()}
+                </span>
               }
             />
 
