@@ -41,7 +41,10 @@ jobs:
             exit 1
           fi
           set -o pipefail
-          if ! python -m backend.jobs.refresh analyze-upcoming 2>&1 | tee /tmp/refresh.log; then
+          if ! python -m backend.jobs.refresh analyze-upcoming \
+            --season 2026 \
+            --window-hours "${{ github.event.inputs.window_hours || '24' }}" \
+            --max-matches "${{ github.event.inputs.max_matches || '12' }}" 2>&1 | tee /tmp/refresh.log; then
             ERR_LINE=$(grep -E '(Error|Exception|sqlalchemy\.|psycopg\.|httpx\.):' /tmp/refresh.log | tail -n 1 || true)
             if [ -z "$ERR_LINE" ]; then
               ERR_LINE=$(grep -v '^$' /tmp/refresh.log | tail -n 1 || true)
@@ -51,7 +54,4 @@ jobs:
               echo "::error::$ERR_LINE"
             fi
             exit 1
-          fi \
-            --season 2026 \
-            --window-hours "${{ github.event.inputs.window_hours || '24' }}" \
-            --max-matches "${{ github.event.inputs.max_matches || '12' }}"
+          fi
