@@ -2,12 +2,10 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
-  AlertTriangle,
   ArrowUpRight,
   CalendarDays,
   ChevronLeft,
   ChevronRight,
-  Clock,
   FileCheck2,
   RefreshCw,
   Search,
@@ -33,16 +31,6 @@ const formatKickoff = (iso) => {
     shortDate: d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
     time: d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false }),
   };
-};
-
-const formatRelative = (iso, relativeTo) => {
-  if (!iso) return null;
-  const diffMin = Math.round((relativeTo - new Date(iso).getTime()) / 60000);
-  if (diffMin < 1) return 'just now';
-  if (diffMin < 60) return `${diffMin}m ago`;
-  const hrs = Math.round(diffMin / 60);
-  if (hrs < 48) return `${hrs}h ago`;
-  return new Date(iso).toLocaleDateString();
 };
 
 const buildPageRange = (current, total) => {
@@ -312,7 +300,6 @@ export const FixturesPage = () => {
 
   const freshness = data?.freshness;
   const matchdays = data?.matchdays || [];
-  const relativeUpdated = formatRelative(freshness?.last_successful_refresh, snapshot?.receivedAt);
   const pageNumbers = buildPageRange(safePage, totalPages);
 
   const defaultAnchorMd =
@@ -358,12 +345,6 @@ export const FixturesPage = () => {
               <span className="section-count">{totalFixturesCount} {totalFixturesCount === 1 ? 'match' : 'matches'}</span>
             )}
           </div>
-          {freshness && (
-            <Link to="/status" className="freshness-badge" data-stale={freshness.is_stale || undefined}>
-              {freshness.is_stale ? <AlertTriangle size={14} aria-hidden="true" /> : <Clock size={14} aria-hidden="true" />}
-              {relativeUpdated ? `Updated ${relativeUpdated}` : 'No sync yet'}
-            </Link>
-          )}
         </div>
 
         <div className="fixture-tools">
@@ -521,9 +502,8 @@ export const FixturesPage = () => {
         ) : !freshness?.has_data ? (
           <div className="empty-panel">
             <CalendarDays size={25} aria-hidden="true" />
-            <h3>No fixtures loaded yet</h3>
-            <p>Waiting for the first Premier League fixture sync.</p>
-            <Link to="/status" className="button-secondary">View data status <ArrowUpRight size={15} aria-hidden="true" /></Link>
+            <h3>No fixtures available yet</h3>
+            <p>Check back shortly for the Premier League schedule.</p>
           </div>
         ) : activePageGroups.length === 0 ? (
           <div className="empty-panel">

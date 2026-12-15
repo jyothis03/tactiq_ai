@@ -28,6 +28,7 @@ from backend.app.services.football_service import (
 )
 from backend.jobs.ingestion import (
     apply_espn_live_events,
+    ensure_head_to_head_cache,
     ensure_post_match_facts,
     publish_football_data,
     record_failed_run,
@@ -467,6 +468,49 @@ class IngestionAcceptanceTests(unittest.TestCase):
             detail_after = get_match_detail_payload(s, fin_id)
             self.assertIsNotNone(detail_after["post_match_report"])
             self.assertIsNotNone(detail_after["saved_report"])
+
+    def test_head_to_head_historical_cache_and_merge(self) -> None:
+        with self.SessionFactory() as s:
+            publish_football_data(s, self.matches, self.standings)
+
+        with self.SessionFactory() as s:
+            upcoming_fx = s.scalar(
+                select(Fixture).where(Fixture.status == "TIMED").limit(1)
+            )
+            assert upcoming_fx is not None
+            fx_id = upcoming_fx.id
+            h_name = upcoming_fx.home_team.short_name
+            a_name = upcoming_fx.away_team.short_name
+
+            mock_fd_h2h = {
+                "matches": [
+                    {
+                        "id": 999001,
+                        "utcDate": "2025-11-08T15:00:00Z",
+                        "status": "FINISHED",
+                        "matchday": 11,
+                        "competition": {"name": "Premier League"},
+                        "homeTeam": {"shortName": a_name},
+                        "awayTeam": {"shortName": h_name},
+                        "score": {"fullTime": {"home": 1, "away": 2}},
+                    },
+                    {
+                        "id": 999002,
+                        "utcDate": "2025-03-01T15:00:00Z",
+                        "status": "FINISHED",
+                        "matchday": 28,
+                        "competition": {"name": "FA Cup"},
+                        "homeTeam": {"shortName": h_name},
+                        "awayTeam": {"shortName": a_name},
+                        "score": {"fullTime": {"home": 3, "away": 1}},
+                    },
+                ]
+            }
+            ensure_head_to_head_cache(s, upcoming_fx, payload_override=mock_fd_h2h)
+            detail = get_match_detail_payload(s, fx_id)
+            self.assertGreaterEqual(len(detail["head_to_head"]), 2)
+            self.assertEqual(detail["head_to_head"][0]["competition"], "Premier League")
+            self.assertEqual(detail["head_to_head"][1]["competition"], "FA Cup")
 
 
 if __name__ == "__main__":

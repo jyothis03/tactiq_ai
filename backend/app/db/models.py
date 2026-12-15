@@ -194,6 +194,15 @@ class MatchFact(Base):
     fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class HeadToHeadCache(Base):
+    __tablename__ = "head_to_head_cache"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    pair_key: Mapped[str] = mapped_column(String(40), unique=True, nullable=False)
+    matches_json: Mapped[list[dict[str, Any]]] = mapped_column(JSONVariant, nullable=False)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class MatchReport(Base):
     __tablename__ = "match_reports"
     __table_args__ = (

@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session, joinedload
 from backend.app.db.models import (
     CompetitionSeason,
     Fixture,
+    HeadToHeadCache,
     IngestionRun,
     MatchFact,
     MatchReport,
@@ -262,8 +263,9 @@ def compute_head_to_head(
     home_team_id: int,
     away_team_id: int,
     before_utc: datetime,
-    limit: int = 5,
+    limit: int = 6,
 ) -> list[dict[str, Any]]:
+    before_aware = before_utc if before_utc.tzinfo else before_utc.replace(tzinfo=timezone.utc)
     meetings = db.scalars(
         select(Fixture)
         .options(joinedload(Fixture.home_team), joinedload(Fixture.away_team))
@@ -281,18 +283,52 @@ def compute_head_to_head(
         .limit(limit)
     ).all()
 
-    return [
-        {
-            "fixture_id": m.id,
-            "utc_kickoff": m.utc_kickoff.isoformat(),
-            "matchday": m.matchday,
-            "home_team": m.home_team.short_name,
-            "away_team": m.away_team.short_name,
-            "home_score": m.home_score,
-            "away_score": m.away_score,
-        }
-        for m in meetings
-    ]
+    combined: list[dict[str, Any]] = []
+    seen_keys: set[tuple[str, str, str]] = set()
+
+    for m in meetings:
+        ko = m.utc_kickoff if m.utc_kickoff.tzinfo else m.utc_kickoff.replace(tzinfo=timezone.utc)
+        h_name = m.home_team.short_name
+        a_name = m.away_team.short_name
+        dedupe_key = (ko.date().isoformat(), h_name.lower(), a_name.lower())
+        seen_keys.add(dedupe_key)
+        combined.append(
+            {
+                "fixture_id": m.id,
+                "utc_kickoff": ko.isoformat(),
+                "matchday": m.matchday,
+                "competition": "Premier League",
+                "home_team": h_name,
+                "away_team": a_name,
+                "home_score": m.home_score,
+                "away_score": m.away_score,
+                "_sort_dt": ko,
+            }
+        )
+
+    pair_key = f"{min(home_team_id, away_team_id)}:{max(home_team_id, away_team_id)}"
+    cached = db.scalar(select(HeadToHeadCache).where(HeadToHeadCache.pair_key == pair_key))
+    if cached and cached.matches_json:
+        for item in cached.matches_json:
+            raw_dt = str(item.get("utc_kickoff") or "")
+            try:
+                dt = datetime.fromisoformat(raw_dt.replace("Z", "+00:00"))
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+            except ValueError:
+                continue
+            if dt >= before_aware:
+                continue
+            h_name = str(item.get("home_team") or "")
+            a_name = str(item.get("away_team") or "")
+            dedupe_key = (dt.date().isoformat(), h_name.lower(), a_name.lower())
+            if dedupe_key in seen_keys:
+                continue
+            seen_keys.add(dedupe_key)
+            combined.append({**item, "_sort_dt": dt})
+
+    combined.sort(key=lambda x: x["_sort_dt"], reverse=True)
+    return [{k: v for k, v in row.items() if k != "_sort_dt"} for row in combined[:limit]]
 
 
 def compute_match_data_fingerprint(db: Session, fixture: Fixture) -> str:

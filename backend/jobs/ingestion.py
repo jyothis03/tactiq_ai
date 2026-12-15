@@ -20,6 +20,7 @@ from backend.app.db.models import (
     CompetitionSeason,
     Fixture,
     FixtureProviderId,
+    HeadToHeadCache,
     IngestionRun,
     MatchFact,
     MatchReport,
@@ -1543,3 +1544,88 @@ def ensure_post_match_facts(
         logger.warning("Lazy ESPN match summary fetch failed for fixture %s: %s", fixture.id, exc)
         db.rollback()
         return None
+
+
+def ensure_head_to_head_cache(
+    db: Session,
+    fixture: Fixture,
+    *,
+    limit: int = 8,
+    max_age_days: int = 14,
+    payload_override: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    """Fetch and cache historical head-to-head meetings for a club pair from Football-Data.org."""
+    pair_key = f"{min(fixture.home_team_id, fixture.away_team_id)}:{max(fixture.home_team_id, fixture.away_team_id)}"
+    existing = db.scalar(select(HeadToHeadCache).where(HeadToHeadCache.pair_key == pair_key))
+
+    now_ts = _utcnow()
+    if existing is not None and payload_override is None:
+        fetched = (
+            existing.fetched_at
+            if existing.fetched_at.tzinfo
+            else existing.fetched_at.replace(tzinfo=timezone.utc)
+        )
+        if (now_ts - fetched) <= timedelta(days=max_age_days):
+            return existing.matches_json or []
+
+    try:
+        if payload_override is not None:
+            raw = payload_override
+        else:
+            if not settings.football_data_api_key:
+                return existing.matches_json if existing else []
+            fd_map = db.scalar(
+                select(FixtureProviderId).where(
+                    FixtureProviderId.fixture_id == fixture.id,
+                    FixtureProviderId.provider == "football_data",
+                )
+            )
+            if fd_map is None:
+                return existing.matches_json if existing else []
+
+            with httpx.Client(timeout=5.0) as client:
+                resp = client.get(
+                    f"{FOOTBALL_DATA_BASE}/matches/{fd_map.external_id}/head2head",
+                    params={"limit": limit},
+                    headers={"X-Auth-Token": settings.football_data_api_key},
+                )
+                resp.raise_for_status()
+                raw = resp.json()
+
+        parsed: list[dict[str, Any]] = []
+        for m in raw.get("matches", []):
+            if str(m.get("status") or "").upper() != "FINISHED":
+                continue
+            ft = (m.get("score") or {}).get("fullTime") or {}
+            if ft.get("home") is None or ft.get("away") is None:
+                continue
+            utc_raw = m.get("utcDate")
+            if not utc_raw:
+                continue
+            h_team = m.get("homeTeam") or {}
+            a_team = m.get("awayTeam") or {}
+            comp_name = (m.get("competition") or {}).get("name") or "Premier League"
+            parsed.append(
+                {
+                    "fixture_id": m.get("id"),
+                    "utc_kickoff": str(utc_raw),
+                    "matchday": m.get("matchday"),
+                    "competition": comp_name,
+                    "home_team": h_team.get("shortName") or h_team.get("name") or "Home",
+                    "away_team": a_team.get("shortName") or a_team.get("name") or "Away",
+                    "home_score": int(ft["home"]),
+                    "away_score": int(ft["away"]),
+                }
+            )
+
+        if existing is not None:
+            existing.matches_json = parsed
+            existing.fetched_at = now_ts
+        else:
+            db.add(HeadToHeadCache(pair_key=pair_key, matches_json=parsed, fetched_at=now_ts))
+        db.commit()
+        return parsed
+    except Exception as exc:
+        logger.warning("Lazy H2H fetch failed for pair %s: %s", pair_key, exc)
+        db.rollback()
+        return existing.matches_json if existing else []

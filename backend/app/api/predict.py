@@ -25,7 +25,7 @@ from backend.app.services.football_service import (
     get_match_detail_payload,
     get_standings_payload,
 )
-from backend.jobs.ingestion import ensure_post_match_facts, maybe_refresh_live_scores
+from backend.jobs.ingestion import ensure_head_to_head_cache, ensure_post_match_facts, maybe_refresh_live_scores
 
 router = APIRouter(prefix="/api/v1", tags=["football-analytics"])
 
@@ -57,8 +57,10 @@ def list_fixtures(
 def get_match_detail(match_id: int, db: Session = Depends(get_db)):
     maybe_refresh_live_scores(db)
     fx = db.get(Fixture, match_id)
-    if fx is not None and fx.status in ("FINISHED", "AWARDED"):
-        ensure_post_match_facts(db, fx)
+    if fx is not None:
+        ensure_head_to_head_cache(db, fx)
+        if fx.status in ("FINISHED", "AWARDED"):
+            ensure_post_match_facts(db, fx)
     payload = get_match_detail_payload(db, match_id)
     if payload is None:
         raise HTTPException(status_code=404, detail=f"Match {match_id} not found")
@@ -164,6 +166,10 @@ def analyze_match(
             status_code=409,
             detail="Pre-match analysis is unavailable once a match has started or finished.",
         )
+
+    fx = db.get(Fixture, match_id)
+    if fx is not None:
+        ensure_head_to_head_cache(db, fx)
 
     return _generate_or_fetch_report(
         db=db,

@@ -24,7 +24,7 @@ function App() {
         <footer className="site-footer">
           <div className="page-shell site-footer-inner">
             <span>Tactiq <span aria-hidden="true">/</span> Premier League 2026/27</span>
-            <a href="https://www.football-data.org/">Football data provided by the Football-Data.org API</a>
+            <a href="https://www.football-data.org/">Match data by Football-Data.org</a>
           </div>
         </footer>
       </div>

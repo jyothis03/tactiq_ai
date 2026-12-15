@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { AlertCircle, Clock, RefreshCw, Trophy } from 'lucide-react';
+import { AlertCircle, RefreshCw, Trophy } from 'lucide-react';
 import { fetchStandings } from '../services/api';
 import { TeamCrest } from '../components/ui/TeamCrest';
 
@@ -75,7 +75,6 @@ export const StandingsPage = () => {
   }, []);
 
   const rows = data?.standings || [];
-  const freshness = data?.freshness;
   const leader = rows.find((row) => row.rank === 1);
 
   return (
@@ -121,9 +120,6 @@ export const StandingsPage = () => {
           <div className="data-panel overflow-hidden rounded-xl border">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 px-4 py-3.5 sm:px-5">
               <h2 id="standings-table-title" className="text-base font-bold">League table</h2>
-              {freshness?.standings_published_at && (
-                <span className="freshness-badge"><Clock size={14} aria-hidden="true" /> Updated {new Date(freshness.standings_published_at).toLocaleDateString()}</span>
-              )}
             </div>
             <div className="overflow-x-auto" tabIndex={0} role="region" aria-labelledby="standings-table-title">
               <table className="data-table standings-table w-full min-w-[280px] text-left text-sm" aria-labelledby="standings-table-title">

@@ -3,17 +3,14 @@ import { Link, useParams } from 'react-router-dom';
 import {
   Activity,
   AlertCircle,
-  AlertTriangle,
   ArrowLeft,
   BarChart3,
   Calendar,
   Check,
   CheckCircle2,
   ClipboardList,
-  Clock,
   Compass,
   FileText,
-  Info,
   Loader2,
   MapPin,
   RefreshCw,
@@ -40,18 +37,29 @@ const CONFIDENCE_STYLE = {
 };
 
 const SOURCE_LABEL = {
-  get_fixture_details: 'Fixture Context',
+  get_fixture_details: 'Match Overview',
   get_standings_snapshot: 'League Table',
   get_league_standings: 'League Table',
   get_team_form_and_splits: 'Form & Splits',
   get_team_recent_form_and_splits: 'Form & Splits',
   get_head_to_head: 'Head-to-Head',
-  get_team_season_stats: 'Season Metrics',
-  get_optional_team_stats: 'Season Metrics',
-  get_player_availability: 'Squad Availability',
-  get_post_match_boxscore_and_events: 'Match Box Score & Events',
-  get_saved_pre_match_outlook: 'Saved Pre-Match Outlook',
+  get_team_season_stats: 'Season Stats',
+  get_optional_team_stats: 'Season Stats',
+  get_post_match_boxscore_and_events: 'Match Stats & Events',
+  get_saved_pre_match_outlook: 'Pre-Match Outlook',
 };
+
+const filterUserInsights = (items = []) =>
+  items.filter((ev) => {
+    if (!ev || ev.tool_name === 'get_player_availability') return false;
+    const summary = (ev.summary || '').toLowerCase();
+    return (
+      !summary.includes('could not be verified') &&
+      !summary.includes('unavailable for this club') &&
+      !summary.includes('no live injury') &&
+      !summary.includes('no injury')
+    );
+  });
 
 const FormDots = ({ letters = [], align = 'left' }) => {
   if (!letters.length) {
@@ -298,7 +306,6 @@ export const MatchDetailPage = () => {
     head_to_head,
     team_stats,
     match_facts,
-    freshness,
     saved_report,
     post_match_report,
   } = detail;
@@ -317,6 +324,13 @@ export const MatchDetailPage = () => {
   const filteredEvents = showAllEvents
     ? keyEvents
     : keyEvents.filter((ev) => ev.category === 'goal' || ev.category === 'card');
+  const preMatchInsights = filterUserInsights(report?.supporting_evidence);
+  const postMatchInsights = filterUserInsights(postReport?.supporting_evidence);
+  const hasPreMatchComparison = Boolean(
+    saved_report &&
+      postReport?.pre_match_comparison &&
+      !/no pre-match|none was saved|not saved/i.test(postReport.pre_match_comparison)
+  );
 
   return (
     <div className="page-shell page-content match-page space-y-5">
@@ -331,12 +345,6 @@ export const MatchDetailPage = () => {
         </Link>
 
         <div className="flex items-center gap-2">
-          {freshness?.last_successful_refresh && (
-            <span className="hidden items-center gap-1.5 rounded-full border border-white/[0.07] bg-white/[0.02] px-2.5 py-1 font-mono text-[11px] text-zinc-400 sm:inline-flex">
-              <Clock className="h-3 w-3 text-zinc-500" />
-              Updated {new Date(freshness.last_successful_refresh).toLocaleDateString()}
-            </span>
-          )}
           <button
             type="button"
             onClick={handleShare}
@@ -409,7 +417,7 @@ export const MatchDetailPage = () => {
                   {fixture.home_score} – {fixture.away_score}
                 </div>
                 <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
-                  {isLive ? 'Live' : isAwaitingFt ? 'Pending Result' : isFinished ? 'Full Time' : fixture.status}
+                  {isLive ? 'Live' : isAwaitingFt ? 'Awaiting FT' : isFinished ? 'Full Time' : fixture.status}
                 </span>
               </>
             ) : (
@@ -425,7 +433,7 @@ export const MatchDetailPage = () => {
                   {fixture.status === 'POSTPONED'
                     ? 'Postponed'
                     : isAwaitingFt
-                      ? 'Awaiting Result'
+                      ? 'Awaiting FT'
                       : 'Kickoff'}
                 </span>
               </>
@@ -465,8 +473,8 @@ export const MatchDetailPage = () => {
                   <h2 className="font-display text-lg font-bold text-white sm:text-xl">Post-Match Review</h2>
                   <p className="mt-0.5 text-xs text-zinc-400">
                     {canPostMatchAnalyze
-                      ? 'Summarize how this match unfolded from official box-score stats, goal timeline, and lineups.'
-                      : 'Match box-score statistics are unavailable for a detailed post-match breakdown.'}
+                      ? 'See how this match unfolded from match stats, key events, and lineups.'
+                      : 'Match statistics are not available for this fixture yet.'}
                   </p>
                 </div>
               </div>
@@ -488,10 +496,10 @@ export const MatchDetailPage = () => {
             <div className="flex flex-col items-center justify-center py-6 text-center">
               <Loader2 className="mb-2.5 h-6 w-6 animate-spin text-amber-300" />
               <h3 className="font-display text-sm font-semibold text-white">
-                Reviewing match events and box score...
+                Preparing match review...
               </h3>
               <p className="mt-1 max-w-md text-xs text-zinc-400">
-                Inspecting goals, turning points, possession, shot efficiency, and lineups.
+                Reviewing goals, turning points, possession, and lineups.
               </p>
             </div>
           )}
@@ -514,15 +522,7 @@ export const MatchDetailPage = () => {
 
           {postReport && !analyzingPostMatch && (
             <div className="space-y-5">
-              <SectionTitle
-                icon={FileText}
-                title="Post-Match Review"
-                right={
-                  <span className="font-mono text-[11px] text-zinc-500">
-                    Updated {new Date(post_match_report.generated_at).toLocaleDateString()}
-                  </span>
-                }
-              />
+              <SectionTitle icon={FileText} title="Post-Match Review" />
 
               <div className="report-verdict rounded-xl border p-4">
                 <h3 className="font-display text-lg font-bold text-lime-200">
@@ -531,9 +531,9 @@ export const MatchDetailPage = () => {
                 <p className="mt-2 text-sm leading-relaxed text-zinc-200">
                   {postReport.match_story}
                 </p>
-                {postReport.pre_match_comparison && (
+                {hasPreMatchComparison && (
                   <p className="mt-3 border-t border-white/[0.06] pt-2.5 text-xs text-zinc-400">
-                    <span className="font-semibold text-zinc-300">Pre-match check: </span>
+                    <span className="font-semibold text-zinc-300">Pre-match comparison: </span>
                     {postReport.pre_match_comparison}
                   </p>
                 )}
@@ -569,45 +569,25 @@ export const MatchDetailPage = () => {
                 </div>
               </div>
 
-              {(postReport.supporting_evidence || []).length > 0 && (
+              {postMatchInsights.length > 0 && (
                 <div>
                   <h3 className="mb-2.5 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-zinc-400">
                     <ClipboardList className="h-3.5 w-3.5 text-zinc-400" />
-                    Supporting Evidence
+                    Key Insights
                   </h3>
                   <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
-                    {postReport.supporting_evidence.map((ev, i) => (
+                    {postMatchInsights.map((ev, i) => (
                       <div
                         key={i}
                         className="rounded-xl border border-white/[0.06] bg-[var(--well)]/70 p-3.5"
                       >
-                        <div className="mb-1 flex items-center justify-between gap-2">
-                          <span className="text-[11px] font-semibold text-amber-200">
-                            {SOURCE_LABEL[ev.tool_name] || ev.tool_name}
-                          </span>
-                          <span className="font-mono text-[10px] text-zinc-500">{ev.as_of}</span>
-                        </div>
+                        <span className="mb-1 block text-[11px] font-semibold text-amber-200">
+                          {SOURCE_LABEL[ev.tool_name] || 'Match Note'}
+                        </span>
                         <p className="text-xs leading-relaxed text-zinc-300">{ev.summary}</p>
                       </div>
                     ))}
                   </div>
-                </div>
-              )}
-
-              {(postReport.caveats_and_gaps || []).length > 0 && (
-                <div className="rounded-xl border border-amber-300/20 bg-amber-300/[0.04] p-3.5">
-                  <h3 className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-amber-200">
-                    <Info className="h-3.5 w-3.5 text-amber-300" />
-                    Notes &amp; Data Scope
-                  </h3>
-                  <ul className="space-y-1 text-xs text-zinc-300">
-                    {postReport.caveats_and_gaps.map((gap, i) => (
-                      <li key={i} className="flex items-start gap-2">
-                        <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0 text-amber-300/80" />
-                        <span>{gap}</span>
-                      </li>
-                    ))}
-                  </ul>
                 </div>
               )}
             </div>
@@ -813,10 +793,10 @@ export const MatchDetailPage = () => {
                 <h2 className="font-display text-lg font-bold text-white sm:text-xl">Pre-Match Outlook</h2>
                 <p className="mt-0.5 text-xs text-zinc-400">
                   {!canAnalyze
-                    ? 'Match already underway or closed. Pre-match outlook generation is only available before kickoff.'
+                    ? 'Match underway or finished. Pre-match outlook is only available before kickoff.'
                     : detail.stale_report_exists
-                      ? 'Table or match results have updated since the previous brief. Generate an updated outlook before kickoff.'
-                      : 'Generate a tactical preview from league position, recent form, home/away splits, and season stats.'}
+                      ? 'Form and results have updated since the earlier preview. Generate a fresh outlook before kickoff.'
+                      : 'Get a match preview based on league form, recent results, and team stats.'}
                 </p>
               </div>
             </div>
@@ -866,12 +846,7 @@ export const MatchDetailPage = () => {
           <div className="space-y-5">
             <SectionTitle
               icon={Compass}
-              title={isFinished ? 'Pre-Match Outlook (Saved Before Kickoff)' : 'Pre-Match Outlook'}
-              right={
-                <span className="font-mono text-[11px] text-zinc-500">
-                  Updated {new Date(saved_report.generated_at).toLocaleDateString()}
-                </span>
-              }
+              title={isFinished ? 'Pre-Match Outlook (Before Kickoff)' : 'Pre-Match Outlook'}
             />
 
             {/* Verdict Bar */}
@@ -922,47 +897,25 @@ export const MatchDetailPage = () => {
               </div>
             </div>
 
-            {/* Supporting Data */}
-            {(report.supporting_evidence || []).length > 0 && (
+            {preMatchInsights.length > 0 && (
               <div>
                 <h3 className="mb-2.5 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-zinc-400">
                   <ClipboardList className="h-3.5 w-3.5 text-zinc-400" />
-                  Supporting Evidence
+                  Key Insights
                 </h3>
                 <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
-                  {report.supporting_evidence.map((ev, i) => (
+                  {preMatchInsights.map((ev, i) => (
                     <div
                       key={i}
                       className="rounded-xl border border-white/[0.06] bg-[var(--well)]/70 p-3.5"
                     >
-                      <div className="mb-1 flex items-center justify-between gap-2">
-                        <span className="text-[11px] font-semibold text-amber-200">
-                          {SOURCE_LABEL[ev.tool_name] || ev.tool_name}
-                        </span>
-                        <span className="font-mono text-[10px] text-zinc-500">{ev.as_of}</span>
-                      </div>
+                      <span className="mb-1 block text-[11px] font-semibold text-amber-200">
+                        {SOURCE_LABEL[ev.tool_name] || 'Match Note'}
+                      </span>
                       <p className="text-xs leading-relaxed text-zinc-300">{ev.summary}</p>
                     </div>
                   ))}
                 </div>
-              </div>
-            )}
-
-            {/* Missing Context & Notes */}
-            {(report.caveats_and_gaps || []).length > 0 && (
-              <div className="rounded-xl border border-amber-300/20 bg-amber-300/[0.04] p-3.5">
-                <h3 className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-amber-200">
-                  <Info className="h-3.5 w-3.5 text-amber-300" />
-                  Missing Context &amp; Notes
-                </h3>
-                <ul className="space-y-1 text-xs text-zinc-300">
-                  {report.caveats_and_gaps.map((gap, i) => (
-                    <li key={i} className="flex items-start gap-2">
-                      <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0 text-amber-300/80" />
-                      <span>{gap}</span>
-                    </li>
-                  ))}
-                </ul>
               </div>
             )}
           </div>
@@ -1144,19 +1097,21 @@ export const MatchDetailPage = () => {
 
       {/* Head-to-Head */}
       <section className="match-panel border p-5">
-        <SectionTitle icon={Swords} title="2026/27 Head-to-Head" />
+        <SectionTitle icon={Swords} title="Head-to-Head" />
         {head_to_head && head_to_head.length > 0 ? (
           <div className="space-y-2">
-            {head_to_head.map((m) => (
+            {head_to_head.map((m, idx) => (
               <div
-                key={m.fixture_id}
-                className="flex items-center justify-between rounded-xl border border-white/[0.06] bg-[var(--well)] px-4 py-2.5 text-xs"
+                key={m.fixture_id || idx}
+                className="flex items-center justify-between gap-3 rounded-xl border border-white/[0.06] bg-[var(--well)] px-4 py-2.5 text-xs"
               >
-                <span className="font-mono text-zinc-500">MD {m.matchday}</span>
+                <span className="truncate font-mono text-[11px] text-zinc-500">
+                  {m.competition || (m.matchday ? `MD ${m.matchday}` : 'PL')}
+                </span>
                 <span className="tabular-nums font-semibold text-white">
                   {m.home_team} {m.home_score} - {m.away_score} {m.away_team}
                 </span>
-                <span className="font-mono text-zinc-500">
+                <span className="shrink-0 font-mono text-zinc-500">
                   {new Date(m.utc_kickoff).toLocaleDateString()}
                 </span>
               </div>
@@ -1164,7 +1119,7 @@ export const MatchDetailPage = () => {
           </div>
         ) : (
           <p className="text-xs text-zinc-400">
-            No completed Premier League meetings between these clubs yet this season.
+            No recent head-to-head meetings found between these clubs.
           </p>
         )}
       </section>
