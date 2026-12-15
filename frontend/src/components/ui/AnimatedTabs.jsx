@@ -1,24 +1,15 @@
-import { motion } from 'motion/react';
 import { cn } from '../../lib/utils';
 
-/**
- * Sliding pill tab switcher with crisp ivory active indicator.
- */
 export const AnimatedTabs = ({
   tabs,
   activeTab,
   onChange,
-  layoutId = 'active-pill',
   className,
+  ariaLabel,
   size = 'md',
 }) => {
   return (
-    <div
-      className={cn(
-        'inline-flex items-center gap-1 rounded-xl border border-white/[0.08] bg-zinc-900/90 p-1 backdrop-blur-md',
-        className
-      )}
-    >
+    <div className={cn('segmented-control', className)} role="group" aria-label={ariaLabel}>
       {tabs.map((tab) => {
         const isActive = activeTab === tab.id;
         const Icon = tab.icon;
@@ -27,21 +18,14 @@ export const AnimatedTabs = ({
             key={tab.id}
             type="button"
             onClick={() => onChange(tab.id)}
+            aria-pressed={isActive}
             className={cn(
-              'relative flex items-center gap-2 rounded-lg font-medium transition-colors cursor-pointer whitespace-nowrap',
-              size === 'sm' ? 'px-3 py-1.5 text-xs' : 'px-4 py-2 text-sm',
-              isActive ? 'text-zinc-950' : 'text-zinc-400 hover:text-zinc-100'
+              'segmented-button relative inline-flex items-center gap-2 rounded-md font-semibold transition-colors whitespace-nowrap',
+              size === 'sm' ? 'px-2.5 py-1.5 text-xs sm:px-3' : 'px-4 py-2 text-sm'
             )}
           >
-            {isActive && (
-              <motion.span
-                layoutId={layoutId}
-                transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-                className="absolute inset-0 rounded-lg bg-zinc-100 shadow-sm"
-              />
-            )}
             <span className="relative z-10 flex items-center gap-1.5">
-              {Icon && <Icon className={size === 'sm' ? 'h-3.5 w-3.5' : 'h-4 w-4'} />}
+              {Icon && <Icon aria-hidden="true" className={size === 'sm' ? 'h-3.5 w-3.5' : 'h-4 w-4'} />}
               <span>{tab.label}</span>
               {tab.badge !== undefined && (
                 <span

@@ -8,43 +8,42 @@ const SIZE_MAP = {
   lg: 'h-14 w-14 text-sm',
 };
 
-/**
- * Club crest image with clean dark backing and TLA fallback badge.
- */
 export const TeamCrest = ({ team, size = 'md', className }) => {
-  const [failed, setFailed] = useState(false);
+  const [failedUrl, setFailedUrl] = useState(null);
   const crestUrl = team?.crest_url;
   const label = team?.tla || team?.short_name?.slice(0, 3)?.toUpperCase() || 'FC';
 
-  if (!crestUrl || failed) {
+  if (!crestUrl || failedUrl === crestUrl) {
     return (
-      <div
+      <span
+        aria-hidden="true"
+        data-fallback
         className={cn(
-          'flex shrink-0 items-center justify-center rounded-xl border border-white/15 bg-zinc-800/80 font-mono font-bold text-amber-200',
+          'team-crest inline-flex shrink-0 items-center justify-center font-mono font-semibold',
           SIZE_MAP[size] || SIZE_MAP.md,
           className
         )}
       >
         {label}
-      </div>
+      </span>
     );
   }
 
   return (
-    <div
+    <span
       className={cn(
-        'flex shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/[0.04] p-1',
+        'team-crest inline-flex shrink-0 items-center justify-center p-0.5',
         SIZE_MAP[size] || SIZE_MAP.md,
         className
       )}
     >
       <img
         src={crestUrl}
-        alt={team?.name || label}
+        alt=""
         loading="lazy"
-        onError={() => setFailed(true)}
+        onError={() => setFailedUrl(crestUrl)}
         className="h-full w-full object-contain"
       />
-    </div>
+    </span>
   );
 };

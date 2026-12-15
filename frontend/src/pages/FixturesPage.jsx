@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
   AlertTriangle,
+  ArrowUpRight,
   CalendarDays,
   ChevronLeft,
   ChevronRight,
@@ -10,6 +11,7 @@ import {
   FileCheck2,
   RefreshCw,
   Search,
+  Trophy,
   X,
 } from 'lucide-react';
 import { fetchFixtures } from '../services/api';
@@ -18,8 +20,8 @@ import { TeamCrest } from '../components/ui/TeamCrest';
 import { AnimatedTabs } from '../components/ui/AnimatedTabs';
 
 const VIEW_TABS = [
-  { id: 'upcoming', label: 'Upcoming' },
-  { id: 'results', label: 'Results' },
+  { id: 'upcoming', label: 'Upcoming', icon: CalendarDays },
+  { id: 'results', label: 'Results', icon: FileCheck2 },
   { id: 'all', label: 'Season' },
 ];
 
@@ -33,9 +35,9 @@ const formatKickoff = (iso) => {
   };
 };
 
-const formatRelative = (iso) => {
+const formatRelative = (iso, relativeTo) => {
   if (!iso) return null;
-  const diffMin = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
+  const diffMin = Math.round((relativeTo - new Date(iso).getTime()) / 60000);
   if (diffMin < 1) return 'just now';
   if (diffMin < 60) return `${diffMin}m ago`;
   const hrs = Math.round(diffMin / 60);
@@ -58,8 +60,71 @@ const buildPageRange = (current, total) => {
   return out;
 };
 
+const FeaturedMatch = ({ fixture }) => {
+  const kickoff = formatKickoff(fixture.utc_kickoff);
+
+  return (
+    <Link to={`/matches/${fixture.id}`} className="featured-match">
+      <div className="featured-top">
+        <span className="eyebrow"><span className="status-dot" /> Next kickoff</span>
+        <span className="score-type">{kickoff.shortDate} · {kickoff.time}</span>
+      </div>
+      <div className="featured-teams">
+        <div><TeamCrest team={fixture.home_team} size="md" /><span>{fixture.home_team.short_name}</span></div>
+        <span className="featured-versus" aria-hidden="true">v</span>
+        <div><TeamCrest team={fixture.away_team} size="md" /><span>{fixture.away_team.short_name}</span></div>
+      </div>
+      <span className="featured-link">Match centre <ArrowUpRight aria-hidden="true" size={15} /></span>
+    </Link>
+  );
+};
+
+const FixtureTile = ({ fixture }) => {
+  const kickoff = formatKickoff(fixture.utc_kickoff);
+  const finished = ['FINISHED', 'AWARDED'].includes(fixture.status);
+  const live = isFixtureLive(fixture);
+  const pending = isFixtureAwaitingFt(fixture);
+  const postponed = ['POSTPONED', 'CANCELLED'].includes(fixture.status);
+  const hasScore = fixture.home_score != null && fixture.away_score != null;
+  const status = live ? 'Live' : pending ? 'Pending' : finished ? 'Full time'
+    : postponed ? fixture.status.toLowerCase() : kickoff.time;
+
+  return (
+    <Link to={`/matches/${fixture.id}`} className="fixture-tile" data-live={live || undefined}>
+      <span className="fixture-time">
+        <span>{kickoff.shortDate}</span>
+        <strong className={live ? 'live-label' : postponed ? 'text-rose-300' : undefined}>
+          {live && <span className="status-dot" />}{status}
+        </strong>
+      </span>
+      <span className="fixture-clubs">
+        {[fixture.home_team, fixture.away_team].map((team, index) => {
+          const score = index === 0 ? fixture.home_score : fixture.away_score;
+          const other = index === 0 ? fixture.away_score : fixture.home_score;
+          return (
+            <span key={index} className="fixture-club">
+              <TeamCrest team={team} size="sm" />
+              <span className="fixture-name">{team.short_name}</span>
+              {hasScore ? (
+                <strong className={finished && score < other ? 'fixture-score score-muted' : 'fixture-score'}>{score}</strong>
+              ) : team.rank ? <span className="fixture-rank">#{team.rank}</span> : null}
+            </span>
+          );
+        })}
+      </span>
+      <span className="fixture-action">
+        {fixture.has_saved_report && (
+          <span className="saved-report-icon" title="Match outlook saved" aria-label="Match outlook saved">
+            <FileCheck2 aria-hidden="true" size={15} />
+          </span>
+        )}
+        <ChevronRight aria-hidden="true" size={17} />
+      </span>
+    </Link>
+  );
+};
+
 export const FixturesPage = () => {
-  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const initialSearch = searchParams.get('search') || '';
   const initialView = ['upcoming', 'results', 'all'].includes(searchParams.get('view'))
@@ -71,7 +136,8 @@ export const FixturesPage = () => {
   const [selectedMatchday, setSelectedMatchday] = useState(initialMd);
   const [search, setSearch] = useState(initialSearch);
   const [page, setPage] = useState(1);
-  const [data, setData] = useState(null);
+  const [snapshot, setSnapshot] = useState(null);
+  const data = snapshot?.payload;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
@@ -89,7 +155,7 @@ export const FixturesPage = () => {
         matchday: nextMd === 'ALL' ? null : Number(nextMd),
         search: nextSearch,
       });
-      setData(res);
+      setSnapshot({ payload: res, receivedAt: Date.now() });
     } catch (err) {
       setError(err.message || 'Unable to load fixtures.');
     } finally {
@@ -107,7 +173,7 @@ export const FixturesPage = () => {
     })
       .then((res) => {
         if (cancelled) return;
-        setData(res);
+        setSnapshot({ payload: res, receivedAt: Date.now() });
         setLoading(false);
       })
       .catch((err) => {
@@ -131,7 +197,7 @@ export const FixturesPage = () => {
         matchday: selectedMatchday === 'ALL' ? null : Number(selectedMatchday),
         search,
       })
-        .then((res) => setData(res))
+        .then((res) => setSnapshot({ payload: res, receivedAt: Date.now() }))
         .catch(() => {});
     }, 60000);
 
@@ -221,393 +287,168 @@ export const FixturesPage = () => {
 
   const freshness = data?.freshness;
   const matchdays = data?.matchdays || [];
-  const relativeUpdated = formatRelative(freshness?.last_successful_refresh);
+  const relativeUpdated = formatRelative(freshness?.last_successful_refresh, snapshot?.receivedAt);
   const pageNumbers = buildPageRange(safePage, totalPages);
 
+  const featuredFixture = !loading && !error && view === 'upcoming' && initialMd === 'ALL' && !initialSearch
+    ? data?.fixtures?.find((fixture) => ['TIMED', 'SCHEDULED'].includes(fixture.status)
+      && new Date(fixture.utc_kickoff).getTime() > snapshot.receivedAt)
+    : null;
+
   return (
-    <div className="mx-auto max-w-6xl px-4 py-7 pb-16 sm:px-6">
-      {/* Header */}
-      <div className="mb-6 flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-        <div className="flex items-center gap-3.5">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-amber-300/20 bg-amber-300/[0.08] text-amber-300">
-            <CalendarDays className="h-5 w-5" />
-          </div>
-          <div>
-            <p className="font-mono text-[11px] font-medium uppercase tracking-wider text-zinc-400">
-              Premier League · 2026/27
-            </p>
-            <h1 className="font-display text-2xl font-bold text-white sm:text-3xl">Fixtures</h1>
-          </div>
+    <div className="page-shell page-content">
+      <section className="matchday-hero" aria-labelledby="matchday-title">
+        <div className="matchday-intro">
+          <p className="eyebrow hero-league"><Trophy aria-hidden="true" size={15} /> Premier League <span>2026/27</span></p>
+          <h1 id="matchday-title">Matchday<span>.</span></h1>
+          <p className="hero-description">Fixtures, scores and tactical analysis.</p>
         </div>
+        {featuredFixture && <FeaturedMatch fixture={featuredFixture} />}
+      </section>
 
-        {freshness && (
-          <Link
-            to="/status"
-            className={`inline-flex w-fit items-center gap-1.5 rounded-full border px-3 py-1 font-mono text-[11px] transition-colors ${
-              freshness.is_stale
-                ? 'border-amber-400/35 bg-amber-400/10 text-amber-200'
-                : 'border-white/[0.08] bg-white/[0.02] text-zinc-400 hover:border-white/20 hover:text-zinc-200'
-            }`}
-          >
-            {freshness.is_stale ? (
-              <AlertTriangle className="h-3 w-3 text-amber-300" />
-            ) : (
-              <Clock className="h-3 w-3 text-zinc-500" />
+      <section aria-labelledby="fixtures-title" className="fixture-section">
+        <div className="section-heading">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <h2 id="fixtures-title">Fixtures</h2>
+            {!loading && !error && freshness?.has_data && (
+              <span className="section-count">{totalFixturesCount} {totalFixturesCount === 1 ? 'match' : 'matches'}</span>
             )}
-            <span>{relativeUpdated ? `Updated ${relativeUpdated}` : 'No sync yet'}</span>
-          </Link>
-        )}
-      </div>
+          </div>
+          {freshness && (
+            <Link to="/status" className="freshness-badge" data-stale={freshness.is_stale || undefined}>
+              {freshness.is_stale ? <AlertTriangle size={14} aria-hidden="true" /> : <Clock size={14} aria-hidden="true" />}
+              {relativeUpdated ? `Updated ${relativeUpdated}` : 'No sync yet'}
+            </Link>
+          )}
+        </div>
 
-      {/* Controls Bar */}
-      <div className="mb-4 flex flex-col gap-3 rounded-2xl border border-white/[0.07] bg-[#0d0f14] p-3 sm:flex-row sm:items-center sm:justify-between">
-        <AnimatedTabs
-          tabs={VIEW_TABS}
-          activeTab={view}
-          onChange={handleViewChange}
-          layoutId="fixtures-view-pill"
-          size="sm"
-        />
+        <div className="fixture-tools">
+          <AnimatedTabs
+            tabs={VIEW_TABS}
+            activeTab={view}
+            onChange={handleViewChange}
+            size="sm"
+            ariaLabel="Fixture view"
+          />
 
-        <div className="flex flex-1 flex-wrap items-center justify-end gap-2">
-          <select
-            value={selectedMatchday}
-            onChange={(e) => handleMatchdayChange(e.target.value)}
-            aria-label="Filter by matchday"
-            className="cursor-pointer rounded-xl border border-white/[0.08] bg-[#08090c] px-3 py-1.5 text-xs font-medium text-zinc-200 focus:border-amber-300/40 focus:outline-none"
-          >
-            <option value="ALL">All Matchdays ({matchdays.length || 38})</option>
-            {matchdays.map((md) => (
-              <option key={md} value={String(md)}>
-                Matchday {md}
-              </option>
-            ))}
-          </select>
-
-          <form onSubmit={handleSearchSubmit} className="relative min-w-[190px] flex-1 sm:max-w-xs">
-            <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search club or stadium..."
-              className="w-full rounded-xl border border-white/[0.08] bg-[#08090c] py-1.5 pr-8 pl-8.5 text-xs text-white placeholder-zinc-500 focus:border-amber-300/40 focus:outline-none"
-            />
-            {search && (
-              <button
-                type="button"
-                onClick={clearSearch}
-                className="absolute top-1/2 right-2.5 -translate-y-1/2 cursor-pointer text-zinc-500 hover:text-white"
-                aria-label="Clear search"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </form>
-        </div>
-      </div>
-
-      {/* Full Matchday Quick-Chips (MD 1–38) */}
-      {matchdays.length > 1 && !loading && !error && (
-        <div className="no-scrollbar mb-5 flex items-center gap-1.5 overflow-x-auto pb-1">
-          <button
-            type="button"
-            onClick={() => handleMatchdayChange('ALL')}
-            className={`shrink-0 cursor-pointer rounded-lg border px-2.5 py-1 font-mono text-[11px] font-medium transition-colors ${
-              selectedMatchday === 'ALL'
-                ? 'border-amber-300/40 bg-amber-300/15 text-amber-200'
-                : 'border-white/[0.06] bg-white/[0.02] text-zinc-400 hover:border-white/15 hover:text-zinc-200'
-            }`}
-          >
-            All
-          </button>
-          {matchdays.map((md) => {
-            const active = String(selectedMatchday) === String(md);
-            return (
-              <button
-                key={md}
-                type="button"
-                onClick={() => handleMatchdayChange(String(md))}
-                className={`shrink-0 cursor-pointer rounded-lg border px-2.5 py-1 font-mono text-[11px] font-medium transition-colors ${
-                  active
-                    ? 'border-amber-300/40 bg-amber-300/15 text-amber-200'
-                    : 'border-white/[0.06] bg-white/[0.02] text-zinc-400 hover:border-white/15 hover:text-zinc-200'
-                }`}
-              >
-                MD {md}
-              </button>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Body */}
-      {loading ? (
-        <div className="space-y-4">
-          {Array.from({ length: 3 }).map((_, idx) => (
-            <div
-              key={idx}
-              className="h-44 animate-pulse rounded-2xl border border-white/[0.07] bg-[#0d0f14]"
-            />
-          ))}
-        </div>
-      ) : error ? (
-        <div className="mx-auto max-w-lg rounded-2xl border border-rose-500/25 bg-[#0d0f14] p-8 text-center">
-          <AlertCircle className="mx-auto mb-3 h-7 w-7 text-rose-400" />
-          <h2 className="font-display text-lg font-semibold text-white">Unable to load fixtures</h2>
-          <p className="mt-1 text-xs text-zinc-400">{error}</p>
-          <button
-            type="button"
-            onClick={() => reloadFixtures()}
-            className="mt-4 inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-zinc-100 px-4 py-2 text-xs font-semibold text-zinc-950"
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
-            Retry
-          </button>
-        </div>
-      ) : !freshness?.has_data ? (
-        <div className="mx-auto max-w-lg rounded-2xl border border-white/[0.08] bg-[#0d0f14] p-8 text-center">
-          <CalendarDays className="mx-auto mb-3 h-7 w-7 text-amber-300" />
-          <h2 className="font-display text-lg font-semibold text-white">No fixtures loaded yet</h2>
-          <p className="mt-1 text-xs text-zinc-400">
-            Waiting for the primary schedule sync to populate 2026/27 Premier League fixtures.
-          </p>
-          <Link
-            to="/status"
-            className="mt-4 inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.04] px-4 py-2 text-xs font-medium text-zinc-200 hover:bg-white/[0.08]"
-          >
-            View Ingestion Pipelines
-          </Link>
-        </div>
-      ) : activePageGroups.length === 0 ? (
-        <div className="rounded-2xl border border-white/[0.07] bg-[#0d0f14] py-12 text-center">
-          <p className="font-display text-base font-semibold text-white">No fixtures match your filter</p>
-          <p className="mt-1 text-xs text-zinc-500">Try clearing the search or choosing another matchday.</p>
-        </div>
-      ) : (
-        <div className="space-y-6">
-          {activePageGroups.map(([groupLabel, items]) => (
-            <section
-              key={groupLabel}
-              className="overflow-hidden rounded-2xl border border-white/[0.07] bg-[#0d0f14]"
+          <div className="fixture-filters">
+            <select
+              value={selectedMatchday}
+              onChange={(event) => handleMatchdayChange(event.target.value)}
+              aria-label="Filter by matchday"
+              className="matchday-select"
             >
-              <div className="flex items-center justify-between border-b border-white/[0.06] bg-white/[0.015] px-4 py-2.5 sm:px-5">
-                <h2 className="font-display text-xs font-semibold uppercase tracking-wider text-zinc-200">
-                  {groupLabel}
-                </h2>
-                <span className="font-mono text-[11px] text-zinc-500">
-                  {items.length} {items.length === 1 ? 'match' : 'matches'}
-                </span>
-              </div>
+              <option value="ALL">All matchdays</option>
+              {matchdays.map((md) => <option key={md} value={String(md)}>Matchday {md}</option>)}
+            </select>
 
-              <div className="grid grid-cols-1 divide-y divide-white/[0.05] lg:grid-cols-2 lg:divide-y-0">
-                {items.map((fx, idx) => {
-                  const ko = formatKickoff(fx.utc_kickoff);
-                  const isFinished = fx.status === 'FINISHED' || fx.status === 'AWARDED';
-                  const isLive = isFixtureLive(fx);
-                  const isAwaitingFt = isFixtureAwaitingFt(fx);
-                  const isPostponed = fx.status === 'POSTPONED' || fx.status === 'CANCELLED';
-                  const hasScore = fx.home_score !== null && fx.away_score !== null;
-
-                  const homeWon = isFinished && hasScore && fx.home_score > fx.away_score;
-                  const awayWon = isFinished && hasScore && fx.away_score > fx.home_score;
-
-                  const borderClasses = [
-                    idx >= 2 ? 'lg:border-t lg:border-white/[0.05]' : '',
-                    idx % 2 === 1 ? 'lg:border-l lg:border-white/[0.05]' : '',
-                  ].join(' ');
-
-                  return (
-                    <button
-                      key={fx.id}
-                      type="button"
-                      onClick={() => navigate(`/matches/${fx.id}`)}
-                      className={`group flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-3.5 text-left transition-colors hover:bg-white/[0.025] sm:px-5 ${borderClasses}`}
-                    >
-                      {/* Left: Time / Status */}
-                      <div className="w-16 shrink-0">
-                        {isLive ? (
-                          <div className="inline-flex items-center gap-1.5 rounded-md border border-emerald-400/35 bg-emerald-400/10 px-1.5 py-0.5 font-mono text-[10px] font-bold text-emerald-300">
-                            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
-                            LIVE
-                          </div>
-                        ) : isAwaitingFt ? (
-                          <div>
-                            <span className="block font-mono text-[10px] font-semibold text-zinc-400">
-                              Pending
-                            </span>
-                            <span className="block font-mono text-[10px] text-zinc-500">
-                              {ko.shortDate}
-                            </span>
-                          </div>
-                        ) : isFinished ? (
-                          <div>
-                            <span className="block font-mono text-[11px] font-semibold text-zinc-300">
-                              FT
-                            </span>
-                            <span className="block font-mono text-[10px] text-zinc-500">
-                              {ko.shortDate}
-                            </span>
-                          </div>
-                        ) : isPostponed ? (
-                          <div>
-                            <span className="block font-mono text-[10px] font-semibold text-rose-300">
-                              {fx.status.slice(0, 4)}
-                            </span>
-                            <span className="block font-mono text-[10px] text-zinc-500">
-                              {ko.shortDate}
-                            </span>
-                          </div>
-                        ) : (
-                          <div>
-                            <span className="block tabular-nums font-mono text-xs font-semibold text-zinc-200">
-                              {ko.time}
-                            </span>
-                            <span className="block font-mono text-[10px] text-zinc-500">
-                              {ko.shortDate}
-                            </span>
-                          </div>
-                        )}
-                      </div>
-
-                      {/* Center: Matchup */}
-                      <div className="grid min-w-0 flex-1 grid-cols-[1fr_auto_1fr] items-center gap-2.5 sm:gap-3">
-                        <div className="flex min-w-0 items-center justify-end gap-2">
-                          <div className="min-w-0 text-right">
-                            <span
-                              className={`block truncate text-xs sm:text-sm ${
-                                awayWon
-                                  ? 'font-medium text-zinc-400'
-                                  : homeWon
-                                    ? 'font-bold text-white'
-                                    : 'font-semibold text-zinc-100 group-hover:text-white'
-                              }`}
-                            >
-                              {fx.home_team.short_name}
-                            </span>
-                            {fx.home_team.rank && (
-                              <span className="block font-mono text-[10px] text-zinc-500">
-                                #{fx.home_team.rank}
-                              </span>
-                            )}
-                          </div>
-                          <TeamCrest team={fx.home_team} size="sm" />
-                        </div>
-
-                        <div className="flex shrink-0 items-center justify-center">
-                          {hasScore ? (
-                            <span
-                              className={`tabular-nums rounded-lg border px-2.5 py-1 font-mono text-xs font-bold sm:text-sm ${
-                                isLive
-                                  ? 'border-emerald-400/35 bg-emerald-400/10 text-emerald-200'
-                                  : 'border-white/10 bg-[#08090c] text-white'
-                              }`}
-                            >
-                              {fx.home_score} - {fx.away_score}
-                            </span>
-                          ) : (
-                            <span className="w-7 text-center font-mono text-[11px] font-medium text-zinc-500">
-                              vs
-                            </span>
-                          )}
-                        </div>
-
-                        <div className="flex min-w-0 items-center gap-2">
-                          <TeamCrest team={fx.away_team} size="sm" />
-                          <div className="min-w-0 text-left">
-                            <span
-                              className={`block truncate text-xs sm:text-sm ${
-                                homeWon
-                                  ? 'font-medium text-zinc-400'
-                                  : awayWon
-                                    ? 'font-bold text-white'
-                                    : 'font-semibold text-zinc-100 group-hover:text-white'
-                              }`}
-                            >
-                              {fx.away_team.short_name}
-                            </span>
-                            {fx.away_team.rank && (
-                              <span className="block font-mono text-[10px] text-zinc-500">
-                                #{fx.away_team.rank}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Right: Saved Outlook / Chevron */}
-                      <div className="flex w-10 shrink-0 items-center justify-end gap-1.5">
-                        {fx.has_saved_report && (
-                          <span
-                            title="Match outlook saved"
-                            className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-amber-300/25 bg-amber-300/10 text-amber-300"
-                          >
-                            <FileCheck2 className="h-3.5 w-3.5" />
-                          </span>
-                        )}
-                        <ChevronRight className="h-4 w-4 text-zinc-600 transition-transform group-hover:translate-x-0.5 group-hover:text-zinc-300" />
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
-          ))}
-
-          {/* Pagination Controls */}
-          <div className="flex flex-col items-center justify-between gap-3 rounded-2xl border border-white/[0.07] bg-[#0d0f14] px-4 py-3 sm:flex-row">
-            <span className="tabular-nums font-mono text-xs text-zinc-400">
-              Page {safePage} of {totalPages} · {totalFixturesCount}{' '}
-              {totalFixturesCount === 1 ? 'fixture' : 'fixtures'}
-            </span>
-
-            {totalPages > 1 && (
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  disabled={safePage <= 1}
-                  onClick={() => goToPage(safePage - 1)}
-                  className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/[0.08] bg-[#08090c] px-2.5 py-1.5 text-xs font-medium text-zinc-200 transition-colors hover:border-white/20 disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  <ChevronLeft className="h-3.5 w-3.5" />
-                  Prev
+            <form onSubmit={handleSearchSubmit} className="fixture-search" role="search">
+              <button type="submit" aria-label="Search fixtures" className="search-submit">
+                <Search size={17} aria-hidden="true" />
+              </button>
+              <input
+                type="text"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="Search fixtures"
+                aria-label="Search club or stadium"
+              />
+              {search && (
+                <button type="button" onClick={clearSearch} aria-label="Clear search" className="search-clear">
+                  <X size={16} aria-hidden="true" />
                 </button>
+              )}
+            </form>
+          </div>
+        </div>
 
-                {pageNumbers.map((item, idx) =>
-                  item === '...' ? (
-                    <span key={`dots-${idx}`} className="px-1.5 font-mono text-xs text-zinc-500">
-                      ...
-                    </span>
+        {matchdays.length > 1 && !loading && !error && (
+          <div className="matchday-rail" role="group" aria-label="Select a matchday">
+            <span className="eyebrow rail-label">Matchday</span>
+            <div className="matchday-pills">
+              <button type="button" onClick={() => handleMatchdayChange('ALL')} aria-pressed={selectedMatchday === 'ALL'}>
+                All
+              </button>
+              {matchdays.map((md) => (
+                <button
+                  key={md}
+                  type="button"
+                  onClick={() => handleMatchdayChange(String(md))}
+                  aria-label={`Matchday ${md}`}
+                  aria-pressed={String(selectedMatchday) === String(md)}
+                >
+                  {md}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {loading ? (
+          <div className="fixture-grid" role="status" aria-label="Loading fixtures">
+            {Array.from({ length: 6 }, (_, index) => (
+              <div key={index} className="fixture-skeleton" aria-hidden="true" />
+            ))}
+          </div>
+        ) : error ? (
+          <div className="empty-panel" role="alert">
+            <AlertCircle className="text-rose-300" size={25} aria-hidden="true" />
+            <h3>Unable to load fixtures</h3>
+            <p>{error}</p>
+            <button type="button" onClick={() => reloadFixtures()} className="button-primary">
+              <RefreshCw size={15} aria-hidden="true" /> Retry
+            </button>
+          </div>
+        ) : !freshness?.has_data ? (
+          <div className="empty-panel">
+            <CalendarDays size={25} aria-hidden="true" />
+            <h3>No fixtures loaded yet</h3>
+            <p>Waiting for the first Premier League fixture sync.</p>
+            <Link to="/status" className="button-secondary">View data status <ArrowUpRight size={15} aria-hidden="true" /></Link>
+          </div>
+        ) : activePageGroups.length === 0 ? (
+          <div className="empty-panel">
+            <Search size={25} aria-hidden="true" />
+            <h3>No fixtures match your filters</h3>
+            <p>Try a different club or matchday.</p>
+          </div>
+        ) : (
+          <div className="fixture-groups">
+            {activePageGroups.map(([groupLabel, items]) => (
+              <section key={groupLabel} className="matchday-group">
+                <div className="matchday-heading">
+                  <h3>{groupLabel}</h3>
+                  <span>{items.length} {items.length === 1 ? 'match' : 'matches'}</span>
+                </div>
+                <div className="fixture-grid">
+                  {items.map((fixture) => <FixtureTile key={fixture.id} fixture={fixture} />)}
+                </div>
+              </section>
+            ))}
+
+            <div className="fixture-pagination">
+              <span>Page {safePage} of {totalPages} · {totalFixturesCount} {totalFixturesCount === 1 ? 'fixture' : 'fixtures'}</span>
+              {totalPages > 1 && (
+                <nav aria-label="Fixture pages" className="page-buttons">
+                  <button type="button" disabled={safePage <= 1} onClick={() => goToPage(safePage - 1)} aria-label="Previous page">
+                    <ChevronLeft size={16} aria-hidden="true" />
+                  </button>
+                  {pageNumbers.map((item, index) => item === '...' ? (
+                    <span key={`dots-${index}`} aria-hidden="true">…</span>
                   ) : (
-                    <button
-                      key={item}
-                      type="button"
-                      onClick={() => goToPage(item)}
-                      className={`tabular-nums min-w-[30px] cursor-pointer rounded-lg border px-2 py-1.5 font-mono text-xs font-semibold transition-colors ${
-                        item === safePage
-                          ? 'border-amber-300/40 bg-amber-300/15 text-amber-200'
-                          : 'border-white/[0.06] bg-transparent text-zinc-400 hover:border-white/15 hover:text-zinc-200'
-                      }`}
-                    >
+                    <button type="button" key={item} onClick={() => goToPage(item)} aria-label={`Page ${item}`} aria-current={item === safePage ? 'page' : undefined}>
                       {item}
                     </button>
-                  )
-                )}
-
-                <button
-                  type="button"
-                  disabled={safePage >= totalPages}
-                  onClick={() => goToPage(safePage + 1)}
-                  className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/[0.08] bg-[#08090c] px-2.5 py-1.5 text-xs font-medium text-zinc-200 transition-colors hover:border-white/20 disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  Next
-                  <ChevronRight className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            )}
+                  ))}
+                  <button type="button" disabled={safePage >= totalPages} onClick={() => goToPage(safePage + 1)} aria-label="Next page">
+                    <ChevronRight size={16} aria-hidden="true" />
+                  </button>
+                </nav>
+              )}
+            </div>
           </div>
-        </div>
-      )}
+        )}
+      </section>
     </div>
   );
 };

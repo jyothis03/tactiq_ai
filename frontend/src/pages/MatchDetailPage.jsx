@@ -82,10 +82,10 @@ const FormDots = ({ letters = [], align = 'left' }) => {
 const StatCompareRow = ({ label, homeVal, awayVal, suffix = '', lowerIsBetter = false }) => {
   const hNum = Number(homeVal);
   const aNum = Number(awayVal);
-  const valid = Number.isFinite(hNum) && Number.isFinite(aNum);
-  const total = valid && hNum + aNum > 0 ? hNum + aNum : 1;
-  const homePct = valid ? Math.max(8, Math.min(92, (hNum / total) * 100)) : 50;
-  const awayPct = 100 - homePct;
+  const valid = homeVal != null && awayVal != null && Number.isFinite(hNum) && Number.isFinite(aNum);
+  const total = hNum + aNum;
+  const homePct = valid && total > 0 ? (hNum / total) * 100 : 0;
+  const awayPct = valid && total > 0 ? 100 - homePct : 0;
 
   const homeBetter = valid && (lowerIsBetter ? hNum < aNum : hNum > aNum);
   const awayBetter = valid && (lowerIsBetter ? aNum < hNum : aNum > hNum);
@@ -95,7 +95,7 @@ const StatCompareRow = ({ label, homeVal, awayVal, suffix = '', lowerIsBetter = 
       <div className="flex items-center justify-between text-xs">
         <span
           className={`tabular-nums font-mono font-semibold ${
-            homeBetter ? 'text-amber-200' : 'text-zinc-300'
+            homeBetter ? 'text-lime-200' : 'text-zinc-300'
           }`}
         >
           {homeVal ?? '—'}
@@ -114,7 +114,7 @@ const StatCompareRow = ({ label, homeVal, awayVal, suffix = '', lowerIsBetter = 
       <div className="grid grid-cols-2 gap-1.5">
         <div className="flex h-1.5 justify-end overflow-hidden rounded-full bg-white/[0.06]">
           <div
-            className={`h-full rounded-full ${homeBetter ? 'bg-amber-300' : 'bg-zinc-500/70'}`}
+            className={`h-full rounded-full ${homeBetter ? 'bg-lime-300' : 'bg-zinc-500/70'}`}
             style={{ width: `${homePct}%` }}
           />
         </div>
@@ -130,7 +130,7 @@ const StatCompareRow = ({ label, homeVal, awayVal, suffix = '', lowerIsBetter = 
 };
 
 const SectionTitle = ({ icon: Icon, title, right }) => (
-  <div className="mb-3.5 flex items-center justify-between gap-2">
+  <div className="match-section-title mb-4 flex flex-wrap items-center justify-between gap-2">
     <div className="flex items-center gap-2.5">
       <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/[0.08] bg-white/[0.03] text-amber-300">
         <Icon className="h-3.5 w-3.5" />
@@ -257,9 +257,9 @@ export const MatchDetailPage = () => {
 
   if (loading) {
     return (
-      <div className="mx-auto max-w-5xl space-y-4 px-4 py-7 sm:px-6">
-        <div className="h-44 animate-pulse rounded-2xl border border-white/[0.07] bg-[#0d0f14]" />
-        <div className="h-56 animate-pulse rounded-2xl border border-white/[0.07] bg-[#0d0f14]" />
+      <div className="page-shell page-content match-page space-y-4" role="status" aria-label="Loading match details">
+        <div className="h-44 animate-pulse rounded-2xl border border-white/[0.07] bg-[var(--panel)]" />
+        <div className="h-56 animate-pulse rounded-2xl border border-white/[0.07] bg-[var(--panel)]" />
       </div>
     );
   }
@@ -267,7 +267,7 @@ export const MatchDetailPage = () => {
   if (loadError || !detail) {
     return (
       <div className="mx-auto max-w-lg px-4 py-14 text-center">
-        <div className="rounded-2xl border border-rose-500/25 bg-[#0d0f14] p-8">
+        <div className="rounded-2xl border border-rose-500/25 bg-[var(--panel)] p-8">
           <AlertCircle className="mx-auto mb-3 h-7 w-7 text-rose-400" />
           <h2 className="font-display text-lg font-semibold text-white">Match unavailable</h2>
           <p className="mt-1 text-xs text-zinc-400">{loadError || 'Fixture not found.'}</p>
@@ -275,7 +275,7 @@ export const MatchDetailPage = () => {
             <button
               type="button"
               onClick={loadDetail}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-zinc-100 px-4 py-2 text-xs font-semibold text-zinc-950"
+              className="button-primary"
             >
               <RefreshCw className="h-3.5 w-3.5" /> Retry
             </button>
@@ -319,12 +319,12 @@ export const MatchDetailPage = () => {
     : keyEvents.filter((ev) => ev.category === 'goal' || ev.category === 'card');
 
   return (
-    <div className="mx-auto max-w-5xl space-y-5 px-4 py-7 pb-16 sm:px-6">
+    <div className="page-shell page-content match-page space-y-5">
       {/* Breadcrumb & Actions */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Link
           to="/"
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-400 transition-colors hover:text-white"
+          className="inline-flex min-h-10 items-center gap-2 text-sm font-semibold text-zinc-300 transition-colors hover:text-lime-200"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
           Fixtures
@@ -340,7 +340,7 @@ export const MatchDetailPage = () => {
           <button
             type="button"
             onClick={handleShare}
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-white/[0.09] bg-[#0d0f14] px-3 py-1.5 text-xs font-medium text-zinc-200 transition-colors hover:border-white/20"
+            className="button-secondary"
           >
             {copied ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Share2 className="h-3.5 w-3.5" />}
             {copied ? 'Copied' : 'Share'}
@@ -349,8 +349,9 @@ export const MatchDetailPage = () => {
       </div>
 
       {/* Match Header Scoreboard */}
-      <section className="rounded-2xl border border-white/[0.07] bg-[#0d0f14] p-5 sm:p-6">
-        <div className="mb-5 flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] pb-3.5 text-xs text-zinc-400">
+      <section className="match-scoreboard" aria-labelledby="match-scoreboard-title">
+        <h1 id="match-scoreboard-title" className="sr-only">{fixture.home_team.name} vs {fixture.away_team.name}</h1>
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-2 border-b border-white/12 pb-3.5 text-xs text-zinc-300 sm:mb-7">
           <div className="flex items-center gap-2">
             <span className="font-semibold text-zinc-200">{fixture.competition_name}</span>
             <span className="text-zinc-600">•</span>
@@ -369,7 +370,7 @@ export const MatchDetailPage = () => {
           </div>
 
           <div className="flex items-center gap-2 font-mono text-[11px]">
-            <Calendar className="h-3.5 w-3.5 text-amber-300" />
+            <Calendar aria-hidden="true" className="h-3.5 w-3.5 text-lime-300" />
             <span>
               {ko.toLocaleDateString('en-US', {
                 weekday: 'short',
@@ -381,14 +382,14 @@ export const MatchDetailPage = () => {
           </div>
         </div>
 
-        <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-4 sm:gap-8">
+        <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-start gap-2 sm:items-center sm:gap-8">
           {/* Home Team */}
           <div className="flex flex-col items-center gap-3 text-center sm:flex-row sm:text-left">
             <TeamCrest team={fixture.home_team} size="lg" />
             <div className="min-w-0">
-              <h1 className="font-display text-lg font-bold text-white sm:text-2xl">
+              <p className="match-team-name">
                 {fixture.home_team.name}
-              </h1>
+              </p>
               <p className="mt-0.5 font-mono text-xs text-zinc-400">
                 {standings.home
                   ? `#${standings.home.rank} · ${standings.home.points} pts`
@@ -401,17 +402,11 @@ export const MatchDetailPage = () => {
           </div>
 
           {/* Center Score / Time */}
-          <div className="flex flex-col items-center justify-center gap-1.5">
+          <div className="flex flex-col items-center justify-center gap-1.5 self-center">
             {fixture.home_score !== null && fixture.away_score !== null ? (
               <>
-                <div
-                  className={`tabular-nums rounded-xl border px-4 py-2 font-mono text-2xl font-bold sm:text-3xl ${
-                    isLive
-                      ? 'border-emerald-400/35 bg-emerald-400/10 text-emerald-200'
-                      : 'border-white/12 bg-[#08090c] text-white'
-                  }`}
-                >
-                  {fixture.home_score} - {fixture.away_score}
+                <div className="match-score tabular-nums" data-live={isLive || undefined}>
+                  {fixture.home_score} – {fixture.away_score}
                 </div>
                 <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
                   {isLive ? 'Live' : isAwaitingFt ? 'Pending Result' : isFinished ? 'Full Time' : fixture.status}
@@ -419,7 +414,7 @@ export const MatchDetailPage = () => {
               </>
             ) : (
               <>
-                <div className="tabular-nums rounded-xl border border-white/10 bg-[#08090c] px-4 py-2 font-mono text-lg font-bold text-white sm:text-xl">
+                <div className="match-score match-score-kickoff tabular-nums">
                   {ko.toLocaleTimeString('en-US', {
                     hour: '2-digit',
                     minute: '2-digit',
@@ -440,9 +435,9 @@ export const MatchDetailPage = () => {
           {/* Away Team */}
           <div className="flex flex-col-reverse items-center gap-3 text-center sm:flex-row sm:justify-end sm:text-right">
             <div className="min-w-0">
-              <h1 className="font-display text-lg font-bold text-white sm:text-2xl">
+              <p className="match-team-name">
                 {fixture.away_team.name}
-              </h1>
+              </p>
               <p className="mt-0.5 font-mono text-xs text-zinc-400">
                 {standings.away
                   ? `#${standings.away.rank} · ${standings.away.points} pts`
@@ -459,15 +454,15 @@ export const MatchDetailPage = () => {
 
       {/* Post-Match Review (for completed matches) */}
       {isFinished && (
-        <section className="rounded-2xl border border-white/[0.07] bg-[#0d0f14] p-5 sm:p-6">
+        <section className="match-panel match-report border p-5 sm:p-6">
           {!postReport && !analyzingPostMatch && (
             <div className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
               <div className="flex items-start gap-3">
-                <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-amber-300/25 bg-amber-300/10 text-amber-300">
+                <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-lime-300/25 bg-lime-300/10 text-lime-300">
                   <FileText className="h-4 w-4" />
                 </span>
                 <div>
-                  <h2 className="font-display text-base font-bold text-white">Post-Match Review</h2>
+                  <h2 className="font-display text-lg font-bold text-white sm:text-xl">Post-Match Review</h2>
                   <p className="mt-0.5 text-xs text-zinc-400">
                     {canPostMatchAnalyze
                       ? 'Summarize how this match unfolded from official box-score stats, goal timeline, and lineups.'
@@ -480,7 +475,7 @@ export const MatchDetailPage = () => {
                 <button
                   type="button"
                   onClick={() => handleAnalyzePostMatch(false)}
-                  className="inline-flex shrink-0 cursor-pointer items-center gap-2 rounded-xl bg-zinc-100 px-4 py-2.5 text-xs font-semibold text-zinc-950 transition-colors hover:bg-white"
+                  className="button-primary"
                 >
                   <FileText className="h-3.5 w-3.5" />
                   Review match
@@ -529,8 +524,8 @@ export const MatchDetailPage = () => {
                 }
               />
 
-              <div className="rounded-xl border border-white/[0.07] bg-[#08090c] p-4">
-                <h3 className="font-display text-base font-bold text-amber-200">
+              <div className="report-verdict rounded-xl border p-4">
+                <h3 className="font-display text-lg font-bold text-lime-200">
                   {postReport.headline}
                 </h3>
                 <p className="mt-2 text-sm leading-relaxed text-zinc-200">
@@ -545,7 +540,7 @@ export const MatchDetailPage = () => {
               </div>
 
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                <div className="rounded-xl border border-white/[0.06] bg-[#08090c]/70 p-4">
+                <div className="rounded-xl border border-white/[0.06] bg-[var(--well)]/70 p-4">
                   <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-zinc-400">
                     Turning Points
                   </h3>
@@ -559,7 +554,7 @@ export const MatchDetailPage = () => {
                   </ul>
                 </div>
 
-                <div className="rounded-xl border border-white/[0.06] bg-[#08090c]/70 p-4">
+                <div className="rounded-xl border border-white/[0.06] bg-[var(--well)]/70 p-4">
                   <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-zinc-400">
                     Tactical Takeaways
                   </h3>
@@ -584,7 +579,7 @@ export const MatchDetailPage = () => {
                     {postReport.supporting_evidence.map((ev, i) => (
                       <div
                         key={i}
-                        className="rounded-xl border border-white/[0.06] bg-[#08090c]/70 p-3.5"
+                        className="rounded-xl border border-white/[0.06] bg-[var(--well)]/70 p-3.5"
                       >
                         <div className="mb-1 flex items-center justify-between gap-2">
                           <span className="text-[11px] font-semibold text-amber-200">
@@ -622,7 +617,7 @@ export const MatchDetailPage = () => {
 
       {/* Key Match Events Timeline (Goals, Cards, Subs) */}
       {isFinished && keyEvents.length > 0 && (
-        <section className="rounded-2xl border border-white/[0.07] bg-[#0d0f14] p-5 sm:p-6">
+        <section className="match-panel border p-5 sm:p-6">
           <SectionTitle
             icon={Zap}
             title="Match Events"
@@ -630,7 +625,7 @@ export const MatchDetailPage = () => {
               <button
                 type="button"
                 onClick={() => setShowAllEvents((v) => !v)}
-                className="cursor-pointer rounded-lg border border-white/[0.08] bg-[#08090c] px-2.5 py-1 text-[11px] font-medium text-zinc-300 hover:border-white/20"
+                className="cursor-pointer rounded-lg border border-white/[0.08] bg-[var(--well)] px-2.5 py-1 text-[11px] font-medium text-zinc-300 hover:border-white/20"
               >
                 {showAllEvents ? 'Key moments only' : `Show all (${keyEvents.length})`}
               </button>
@@ -660,7 +655,7 @@ export const MatchDetailPage = () => {
                   className={`flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-xs ${
                     isGoal
                       ? 'border-amber-300/25 bg-amber-300/[0.05]'
-                      : 'border-white/[0.05] bg-[#08090c]'
+                      : 'border-white/[0.05] bg-[var(--well)]'
                   }`}
                 >
                   <div className="flex min-w-0 items-center gap-3">
@@ -690,7 +685,7 @@ export const MatchDetailPage = () => {
 
       {/* Match Box Score (Actual Full-Time Stats) */}
       {isFinished && boxHome && boxAway && (
-        <section className="rounded-2xl border border-white/[0.07] bg-[#0d0f14] p-5 sm:p-6">
+        <section className="match-panel border p-5 sm:p-6">
           <SectionTitle
             icon={BarChart3}
             title="Match Stats"
@@ -763,7 +758,7 @@ export const MatchDetailPage = () => {
 
       {/* Lineups & Formations */}
       {isFinished && (match_facts?.lineups?.home || match_facts?.lineups?.away) && (
-        <section className="rounded-2xl border border-white/[0.07] bg-[#0d0f14] p-5 sm:p-6">
+        <section className="match-panel border p-5 sm:p-6">
           <SectionTitle icon={Users} title="Lineups & Formations" />
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             {[
@@ -772,7 +767,7 @@ export const MatchDetailPage = () => {
             ].map(({ team, lineup }) => (
               <div
                 key={team.id}
-                className="rounded-xl border border-white/[0.06] bg-[#08090c] p-4"
+                className="rounded-xl border border-white/[0.06] bg-[var(--well)] p-4"
               >
                 <div className="mb-3 flex items-center justify-between border-b border-white/[0.06] pb-2">
                   <span className="font-display text-sm font-bold text-white">
@@ -807,15 +802,15 @@ export const MatchDetailPage = () => {
 
       {/* Pre-Match Outlook (active pre-kickoff, or read-only archive on finished matches if one existed) */}
       {(!isFinished || saved_report) && (
-      <section className="rounded-2xl border border-white/[0.07] bg-[#0d0f14] p-5 sm:p-6">
+      <section className="match-panel match-report border p-5 sm:p-6">
         {!saved_report && !analyzing && (
           <div className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
             <div className="flex items-start gap-3">
-              <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-amber-300/25 bg-amber-300/10 text-amber-300">
+              <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-lime-300/25 bg-lime-300/10 text-lime-300">
                 <Compass className="h-4 w-4" />
               </span>
               <div>
-                <h2 className="font-display text-base font-bold text-white">Pre-Match Outlook</h2>
+                <h2 className="font-display text-lg font-bold text-white sm:text-xl">Pre-Match Outlook</h2>
                 <p className="mt-0.5 text-xs text-zinc-400">
                   {!canAnalyze
                     ? 'Match already underway or closed. Pre-match outlook generation is only available before kickoff.'
@@ -830,7 +825,7 @@ export const MatchDetailPage = () => {
               <button
                 type="button"
                 onClick={() => handleAnalyze(detail.stale_report_exists)}
-                className="inline-flex shrink-0 cursor-pointer items-center gap-2 rounded-xl bg-zinc-100 px-4 py-2.5 text-xs font-semibold text-zinc-950 transition-colors hover:bg-white"
+                className="button-primary"
               >
                 <TrendingUp className="h-3.5 w-3.5" />
                 Analyze match
@@ -880,9 +875,9 @@ export const MatchDetailPage = () => {
             />
 
             {/* Verdict Bar */}
-            <div className="rounded-xl border border-white/[0.07] bg-[#08090c] p-4">
+            <div className="report-verdict rounded-xl border p-4">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="rounded-lg border border-amber-300/35 bg-amber-300/12 px-3 py-1 font-display text-xs font-bold text-amber-200">
+                <span className="rounded-lg border border-lime-300/35 bg-lime-300/12 px-3 py-1 text-sm font-bold text-lime-200">
                   {OUTCOME_LABEL[report.predicted_outcome] || report.predicted_outcome}
                 </span>
                 <span className="tabular-nums rounded-lg border border-white/12 bg-white/[0.04] px-3 py-1 font-mono text-xs font-semibold text-white">
@@ -903,7 +898,7 @@ export const MatchDetailPage = () => {
 
             {/* Tactical Summary + Key Takeaways */}
             <div className="grid grid-cols-1 gap-4 md:grid-cols-5">
-              <div className="md:col-span-3 rounded-xl border border-white/[0.06] bg-[#08090c]/70 p-4">
+              <div className="md:col-span-3 rounded-xl border border-white/[0.06] bg-[var(--well)]/70 p-4">
                 <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-zinc-400">
                   Tactical Summary
                 </h3>
@@ -912,7 +907,7 @@ export const MatchDetailPage = () => {
                 </p>
               </div>
 
-              <div className="md:col-span-2 rounded-xl border border-white/[0.06] bg-[#08090c]/70 p-4">
+              <div className="md:col-span-2 rounded-xl border border-white/[0.06] bg-[var(--well)]/70 p-4">
                 <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-zinc-400">
                   Key Factors
                 </h3>
@@ -938,7 +933,7 @@ export const MatchDetailPage = () => {
                   {report.supporting_evidence.map((ev, i) => (
                     <div
                       key={i}
-                      className="rounded-xl border border-white/[0.06] bg-[#08090c]/70 p-3.5"
+                      className="rounded-xl border border-white/[0.06] bg-[var(--well)]/70 p-3.5"
                     >
                       <div className="mb-1 flex items-center justify-between gap-2">
                         <span className="text-[11px] font-semibold text-amber-200">
@@ -977,7 +972,7 @@ export const MatchDetailPage = () => {
 
       {/* Side-by-Side Season Stats Comparison */}
       {hasStats && (
-        <section className="rounded-2xl border border-white/[0.07] bg-[#0d0f14] p-5 sm:p-6">
+        <section className="match-panel border p-5 sm:p-6">
           <SectionTitle
             icon={BarChart3}
             title="Season Stats Comparison"
@@ -1055,7 +1050,7 @@ export const MatchDetailPage = () => {
         ].map(({ side, team, standing, form }) => (
           <div
             key={side}
-            className="space-y-4 rounded-2xl border border-white/[0.07] bg-[#0d0f14] p-5"
+            className="space-y-4 match-panel border p-5"
           >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
@@ -1068,14 +1063,14 @@ export const MatchDetailPage = () => {
                 </div>
               </div>
               {standing && (
-                <span className="tabular-nums rounded-lg border border-white/[0.08] bg-[#08090c] px-2.5 py-1 font-mono text-xs text-zinc-200">
+                <span className="tabular-nums rounded-lg border border-white/[0.08] bg-[var(--well)] px-2.5 py-1 font-mono text-xs text-zinc-200">
                   #{standing.rank} · {standing.points} pts (GD{' '}
                   {standing.gd >= 0 ? `+${standing.gd}` : standing.gd})
                 </span>
               )}
             </div>
 
-            <div className="flex items-center justify-between rounded-xl border border-white/[0.06] bg-[#08090c] px-3.5 py-2.5">
+            <div className="flex items-center justify-between rounded-xl border border-white/[0.06] bg-[var(--well)] px-3.5 py-2.5">
               <span className="flex items-center gap-1.5 text-xs font-medium text-zinc-400">
                 <Activity className="h-3.5 w-3.5 text-amber-300" />
                 Last 5 Form
@@ -1084,7 +1079,7 @@ export const MatchDetailPage = () => {
             </div>
 
             <div className="grid grid-cols-2 gap-2.5">
-              <div className="rounded-xl border border-white/[0.06] bg-[#08090c] p-3">
+              <div className="rounded-xl border border-white/[0.06] bg-[var(--well)] p-3">
                 <span className="font-mono text-[10px] uppercase text-zinc-500">Home Record</span>
                 <p className="mt-1 tabular-nums font-mono text-xs font-semibold text-white">
                   {form.home_split.won}W-{form.home_split.drawn}D-{form.home_split.lost}L
@@ -1093,7 +1088,7 @@ export const MatchDetailPage = () => {
                   GF {form.home_split.gf} · GA {form.home_split.ga}
                 </p>
               </div>
-              <div className="rounded-xl border border-white/[0.06] bg-[#08090c] p-3">
+              <div className="rounded-xl border border-white/[0.06] bg-[var(--well)] p-3">
                 <span className="font-mono text-[10px] uppercase text-zinc-500">Away Record</span>
                 <p className="mt-1 tabular-nums font-mono text-xs font-semibold text-white">
                   {form.away_split.won}W-{form.away_split.drawn}D-{form.away_split.lost}L
@@ -1120,7 +1115,7 @@ export const MatchDetailPage = () => {
                     <Link
                       key={rm.fixture_id}
                       to={`/matches/${rm.fixture_id}`}
-                      className="flex items-center justify-between rounded-lg border border-white/[0.05] bg-[#08090c] px-3 py-2 text-xs transition-colors hover:border-white/15"
+                      className="flex items-center justify-between rounded-lg border border-white/[0.05] bg-[var(--well)] px-3 py-2 text-xs transition-colors hover:border-white/15"
                     >
                       <span className="truncate text-zinc-300">
                         <span className="mr-1.5 font-mono text-[10px] text-zinc-500">
@@ -1148,14 +1143,14 @@ export const MatchDetailPage = () => {
       </section>
 
       {/* Head-to-Head */}
-      <section className="rounded-2xl border border-white/[0.07] bg-[#0d0f14] p-5">
+      <section className="match-panel border p-5">
         <SectionTitle icon={Swords} title="2026/27 Head-to-Head" />
         {head_to_head && head_to_head.length > 0 ? (
           <div className="space-y-2">
             {head_to_head.map((m) => (
               <div
                 key={m.fixture_id}
-                className="flex items-center justify-between rounded-xl border border-white/[0.06] bg-[#08090c] px-4 py-2.5 text-xs"
+                className="flex items-center justify-between rounded-xl border border-white/[0.06] bg-[var(--well)] px-4 py-2.5 text-xs"
               >
                 <span className="font-mono text-zinc-500">MD {m.matchday}</span>
                 <span className="tabular-nums font-semibold text-white">

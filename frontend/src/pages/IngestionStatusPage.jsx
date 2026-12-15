@@ -63,44 +63,36 @@ export const IngestionStatusPage = () => {
   const runs = data?.runs || [];
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6 px-4 py-7 pb-16 sm:px-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-3.5">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-amber-300/20 bg-amber-300/[0.08] text-amber-300">
-            <GitBranch className="h-5 w-5" />
-          </div>
-          <div>
-            <p className="font-mono text-[11px] font-medium uppercase tracking-wider text-zinc-400">
-              Scheduled Jobs &amp; Data Health
-            </p>
-            <h1 className="font-display text-2xl font-bold text-white sm:text-3xl">
-              Ingestion Pipelines
-            </h1>
-          </div>
+    <div className="page-shell page-content space-y-5">
+      <div className="screen-intro">
+        <div>
+          <p className="eyebrow"><GitBranch aria-hidden="true" size={15} /> Ingestion pipelines</p>
+          <h1>Data status</h1>
         </div>
 
         <button
           type="button"
           onClick={reload}
-          className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-white/[0.09] bg-[#0d0f14] px-3.5 py-2 text-xs font-medium text-zinc-200 transition-colors hover:border-white/20"
+          className="button-secondary"
         >
           <RefreshCw className="h-3.5 w-3.5" /> Refresh
         </button>
       </div>
 
       {loading ? (
-        <div className="h-64 animate-pulse rounded-2xl border border-white/[0.07] bg-[#0d0f14]" />
+        <div className="h-64 animate-pulse rounded-2xl border border-white/[0.07] bg-[var(--panel)]" role="status" aria-label="Loading data status" />
       ) : error ? (
-        <div className="rounded-2xl border border-rose-500/25 bg-[#0d0f14] p-8 text-center">
-          <AlertCircle className="mx-auto mb-3 h-7 w-7 text-rose-400" />
-          <p className="text-xs text-zinc-300">{error}</p>
+        <div className="empty-panel" role="alert">
+          <AlertCircle className="text-rose-300" size={25} aria-hidden="true" />
+          <h3>Unable to load pipeline status</h3>
+          <p>{error}</p>
         </div>
       ) : (
         <>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="rounded-2xl border border-white/[0.07] bg-[#0d0f14] p-4">
+            <div className="pipeline-metric">
               <span className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-zinc-400">
-                <Database className="h-3.5 w-3.5 text-amber-300" />
+                <Database className="h-3.5 w-3.5" />
                 Active Dataset
               </span>
               <p className="mt-2 tabular-nums font-mono text-lg font-bold text-white">
@@ -111,9 +103,9 @@ export const IngestionStatusPage = () => {
               </span>
             </div>
 
-            <div className="rounded-2xl border border-white/[0.07] bg-[#0d0f14] p-4">
+            <div className="pipeline-metric">
               <span className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-zinc-400">
-                <Activity className="h-3.5 w-3.5 text-amber-300" />
+                <Activity className="h-3.5 w-3.5" />
                 Schedule Sync (6h)
               </span>
               <p className="mt-2 tabular-nums font-mono text-xs font-semibold text-zinc-200">
@@ -122,13 +114,13 @@ export const IngestionStatusPage = () => {
                   : 'None yet'}
               </p>
               <span className="mt-1 inline-block font-mono text-[11px] text-zinc-500">
-                {freshness?.is_stale ? 'Stale (>12h)' : 'Healthy'}
+                {freshness?.last_successful_refresh ? (freshness.is_stale ? 'Stale (>12h)' : 'Healthy') : 'Awaiting first sync'}
               </span>
             </div>
 
-            <div className="rounded-2xl border border-white/[0.07] bg-[#0d0f14] p-4">
+            <div className="pipeline-metric">
               <span className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-zinc-400">
-                <BarChart2 className="h-3.5 w-3.5 text-sky-300" />
+                <BarChart2 className="h-3.5 w-3.5" />
                 Team Stats (2x/wk)
               </span>
               <p className="mt-2 tabular-nums font-mono text-xs font-semibold text-zinc-200">
@@ -141,9 +133,9 @@ export const IngestionStatusPage = () => {
               </span>
             </div>
 
-            <div className="rounded-2xl border border-white/[0.07] bg-[#0d0f14] p-4">
+            <div className="pipeline-metric">
               <span className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-zinc-400">
-                <CalendarClock className="h-3.5 w-3.5 text-amber-300" />
+                <CalendarClock className="h-3.5 w-3.5" />
                 24h Match Prep (6h)
               </span>
               <p className="mt-2 tabular-nums font-mono text-xs font-semibold text-zinc-200">
@@ -157,12 +149,12 @@ export const IngestionStatusPage = () => {
             </div>
           </div>
 
-          <div className="overflow-hidden rounded-2xl border border-white/[0.07] bg-[#0d0f14]">
-            <div className="border-b border-white/[0.06] px-5 py-3">
-              <h2 className="font-display text-sm font-semibold text-white">Recent Pipeline Runs</h2>
+          <div className="data-panel overflow-hidden rounded-xl border">
+            <div className="border-b border-white/10 px-5 py-3.5">
+              <h2 id="pipeline-runs-title" className="font-display text-base font-bold text-white">Recent pipeline runs</h2>
             </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
+            <div className="overflow-x-auto" tabIndex={0} role="region" aria-labelledby="pipeline-runs-title">
+              <table className="data-table w-full min-w-[650px] text-left text-xs" aria-labelledby="pipeline-runs-title">
                 <thead className="border-b border-white/[0.06] bg-white/[0.02] font-mono text-[11px] uppercase text-zinc-500">
                   <tr>
                     <th className="px-4 py-3">Run</th>
@@ -202,7 +194,7 @@ export const IngestionStatusPage = () => {
                       <td className="tabular-nums px-4 py-3 font-mono text-zinc-400">
                         {r.finished_at ? new Date(r.finished_at).toLocaleString() : '—'}
                       </td>
-                      <td className="max-w-xs truncate px-4 py-3 text-zinc-400">
+                      <td className="max-w-xs px-4 py-3 text-zinc-400 break-words">
                         {r.error_summary || 'OK'}
                       </td>
                     </tr>
