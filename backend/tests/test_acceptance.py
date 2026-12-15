@@ -317,6 +317,15 @@ class IngestionAcceptanceTests(unittest.TestCase):
             self.assertEqual(fx.status, "FINISHED")
             self.assertEqual((fx.home_score, fx.away_score), (2, 0))
             self.assertFalse(is_fixture_live(fx, now_utc=ko + timedelta(hours=1)))
+            detail_fin = get_match_detail_payload(s, target_id)
+            self.assertFalse(detail_fin["can_analyze"])
+
+            from fastapi import HTTPException
+            from backend.app.api.predict import analyze_match
+
+            with self.assertRaises(HTTPException) as ctx:
+                analyze_match(target_id, force=False, db=s)
+            self.assertEqual(ctx.exception.status_code, 409)
 
 
 if __name__ == "__main__":

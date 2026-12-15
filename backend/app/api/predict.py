@@ -72,6 +72,12 @@ def analyze_match(
     if detail is None:
         raise HTTPException(status_code=404, detail=f"Match {match_id} not found")
 
+    if not detail.get("can_analyze"):
+        raise HTTPException(
+            status_code=409,
+            detail="Pre-match analysis is unavailable once a match has started or finished.",
+        )
+
     fingerprint = detail["data_fingerprint"]
     c_key = _cache_key(match_id, fingerprint)
 

@@ -806,9 +806,7 @@ def run_upcoming_analysis_job(
             .options(joinedload(Fixture.home_team), joinedload(Fixture.away_team))
             .where(
                 Fixture.competition_season_id == comp.id,
-                Fixture.status != "FINISHED",
-                Fixture.status != "CANCELLED",
-                Fixture.status != "POSTPONED",
+                Fixture.status.in_(["SCHEDULED", "TIMED"]),
                 Fixture.utc_kickoff >= started_at,
                 Fixture.utc_kickoff <= cutoff,
             )

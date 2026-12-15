@@ -22,6 +22,7 @@ from backend.app.db.models import (
 
 STALE_THRESHOLD_HOURS = 12
 LIVE_GUARD_HOURS = 2
+PRE_MATCH_ALLOWED_STATUSES = {"SCHEDULED", "TIMED", "POSTPONED"}
 
 
 def _utcnow() -> datetime:
@@ -505,6 +506,7 @@ def get_match_detail_payload(db: Session, match_id: int) -> dict[str, Any] | Non
         )
     )
 
+    can_analyze = fx.status in PRE_MATCH_ALLOWED_STATUSES
     fingerprint = compute_match_data_fingerprint(db, fx)
     current_report = db.scalar(
         select(MatchReport).where(
@@ -520,6 +522,10 @@ def get_match_detail_payload(db: Session, match_id: int) -> dict[str, Any] | Non
             .order_by(desc(MatchReport.generated_at))
             .limit(1)
         )
+
+    # For already started/finished matches, surface any pre-kickoff saved outlook read-only
+    display_report = current_report or (any_prior_report if not can_analyze else None)
+    stale_report_exists = bool(can_analyze and current_report is None and any_prior_report is not None)
 
     return {
         "fixture": {
@@ -569,21 +575,22 @@ def get_match_detail_payload(db: Session, match_id: int) -> dict[str, Any] | Non
         },
         "freshness": freshness,
         "data_fingerprint": fingerprint,
-        "stale_report_exists": any_prior_report is not None,
+        "can_analyze": can_analyze,
+        "stale_report_exists": stale_report_exists,
         "saved_report": (
             {
-                "id": current_report.id,
-                "fixture_id": current_report.fixture_id,
-                "data_fingerprint": current_report.data_fingerprint,
-                "model_used": current_report.model_used,
+                "id": display_report.id,
+                "fixture_id": display_report.fixture_id,
+                "data_fingerprint": display_report.data_fingerprint,
+                "model_used": display_report.model_used,
                 "data_as_of": (
-                    current_report.data_as_of.isoformat() if current_report.data_as_of else None
+                    display_report.data_as_of.isoformat() if display_report.data_as_of else None
                 ),
-                "generated_at": current_report.generated_at.isoformat(),
-                "report": current_report.report_json,
-                "evidence": current_report.evidence_json,
+                "generated_at": display_report.generated_at.isoformat(),
+                "report": display_report.report_json,
+                "evidence": display_report.evidence_json,
             }
-            if current_report
+            if display_report
             else None
         ),
     }
