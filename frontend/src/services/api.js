@@ -37,6 +37,24 @@ export const analyzeMatch = async (matchId, force = false) => {
   return await response.json();
 };
 
+export const analyzePostMatch = async (matchId, force = false) => {
+  const response = await fetch(
+    `${API_BASE_URL}/matches/${matchId}/post-match-analyze?force=${force ? 'true' : 'false'}`,
+    { method: 'POST' }
+  );
+  if (!response.ok) {
+    let detail = 'Post-match review failed. Please retry.';
+    try {
+      const errJson = await response.json();
+      if (errJson?.detail) detail = errJson.detail;
+    } catch {
+      // ignore json parse error
+    }
+    throw new Error(detail);
+  }
+  return await response.json();
+};
+
 export const fetchStandings = async () => {
   const response = await fetch(`${API_BASE_URL}/standings`);
   if (!response.ok) throw new Error('Failed to load league standings');

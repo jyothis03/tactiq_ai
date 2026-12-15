@@ -12,6 +12,7 @@ import {
   ClipboardList,
   Clock,
   Compass,
+  FileText,
   Info,
   Loader2,
   MapPin,
@@ -19,8 +20,10 @@ import {
   Share2,
   Swords,
   TrendingUp,
+  Users,
+  Zap,
 } from 'lucide-react';
-import { analyzeMatch, fetchMatchDetail } from '../services/api';
+import { analyzeMatch, analyzePostMatch, fetchMatchDetail } from '../services/api';
 import { isFixtureAwaitingFt, isFixtureInActiveWindow, isFixtureLive } from '../lib/utils';
 import { TeamCrest } from '../components/ui/TeamCrest';
 
@@ -39,10 +42,15 @@ const CONFIDENCE_STYLE = {
 const SOURCE_LABEL = {
   get_fixture_details: 'Fixture Context',
   get_standings_snapshot: 'League Table',
+  get_league_standings: 'League Table',
   get_team_form_and_splits: 'Form & Splits',
+  get_team_recent_form_and_splits: 'Form & Splits',
   get_head_to_head: 'Head-to-Head',
   get_team_season_stats: 'Season Metrics',
+  get_optional_team_stats: 'Season Metrics',
   get_player_availability: 'Squad Availability',
+  get_post_match_boxscore_and_events: 'Match Box Score & Events',
+  get_saved_pre_match_outlook: 'Saved Pre-Match Outlook',
 };
 
 const FormDots = ({ letters = [], align = 'left' }) => {
@@ -143,6 +151,9 @@ export const MatchDetailPage = () => {
 
   const [analyzing, setAnalyzing] = useState(false);
   const [analyzeError, setAnalyzeError] = useState(null);
+  const [analyzingPostMatch, setAnalyzingPostMatch] = useState(false);
+  const [postMatchError, setPostMatchError] = useState(null);
+  const [showAllEvents, setShowAllEvents] = useState(false);
   const [copied, setCopied] = useState(false);
 
   const loadDetail = async () => {
@@ -214,6 +225,26 @@ export const MatchDetailPage = () => {
     }
   };
 
+  const handleAnalyzePostMatch = async (force = false) => {
+    setAnalyzingPostMatch(true);
+    setPostMatchError(null);
+    try {
+      const reportPayload = await analyzePostMatch(matchId, force);
+      setDetail((prev) =>
+        prev
+          ? {
+              ...prev,
+              post_match_report: reportPayload,
+            }
+          : prev
+      );
+    } catch (err) {
+      setPostMatchError(err.message || 'Unable to generate post-match review.');
+    } finally {
+      setAnalyzingPostMatch(false);
+    }
+  };
+
   const handleShare = async () => {
     try {
       await navigator.clipboard.writeText(window.location.href);
@@ -260,15 +291,32 @@ export const MatchDetailPage = () => {
     );
   }
 
-  const { fixture, standings, form_and_splits, head_to_head, team_stats, freshness, saved_report } =
-    detail;
+  const {
+    fixture,
+    standings,
+    form_and_splits,
+    head_to_head,
+    team_stats,
+    match_facts,
+    freshness,
+    saved_report,
+    post_match_report,
+  } = detail;
   const ko = new Date(fixture.utc_kickoff);
   const report = saved_report?.report;
+  const postReport = post_match_report?.report;
   const isFinished = fixture.status === 'FINISHED' || fixture.status === 'AWARDED';
   const isLive = isFixtureLive(fixture);
   const isAwaitingFt = isFixtureAwaitingFt(fixture);
   const canAnalyze = detail.can_analyze ?? ['SCHEDULED', 'TIMED', 'POSTPONED'].includes(fixture.status);
+  const canPostMatchAnalyze = Boolean(detail.can_post_match_analyze);
   const hasStats = team_stats?.home || team_stats?.away;
+  const boxHome = match_facts?.boxscore?.home;
+  const boxAway = match_facts?.boxscore?.away;
+  const keyEvents = match_facts?.key_events || [];
+  const filteredEvents = showAllEvents
+    ? keyEvents
+    : keyEvents.filter((ev) => ev.category === 'goal' || ev.category === 'card');
 
   return (
     <div className="mx-auto max-w-5xl space-y-5 px-4 py-7 pb-16 sm:px-6">
@@ -409,7 +457,356 @@ export const MatchDetailPage = () => {
         </div>
       </section>
 
-      {/* Match Outlook */}
+      {/* Post-Match Review (for completed matches) */}
+      {isFinished && (
+        <section className="rounded-2xl border border-white/[0.07] bg-[#0d0f14] p-5 sm:p-6">
+          {!postReport && !analyzingPostMatch && (
+            <div className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
+              <div className="flex items-start gap-3">
+                <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-amber-300/25 bg-amber-300/10 text-amber-300">
+                  <FileText className="h-4 w-4" />
+                </span>
+                <div>
+                  <h2 className="font-display text-base font-bold text-white">Post-Match Review</h2>
+                  <p className="mt-0.5 text-xs text-zinc-400">
+                    {canPostMatchAnalyze
+                      ? 'Summarize how this match unfolded from official box-score stats, goal timeline, and lineups.'
+                      : 'Match box-score statistics are unavailable for a detailed post-match breakdown.'}
+                  </p>
+                </div>
+              </div>
+
+              {canPostMatchAnalyze && (
+                <button
+                  type="button"
+                  onClick={() => handleAnalyzePostMatch(false)}
+                  className="inline-flex shrink-0 cursor-pointer items-center gap-2 rounded-xl bg-zinc-100 px-4 py-2.5 text-xs font-semibold text-zinc-950 transition-colors hover:bg-white"
+                >
+                  <FileText className="h-3.5 w-3.5" />
+                  Review match
+                </button>
+              )}
+            </div>
+          )}
+
+          {analyzingPostMatch && (
+            <div className="flex flex-col items-center justify-center py-6 text-center">
+              <Loader2 className="mb-2.5 h-6 w-6 animate-spin text-amber-300" />
+              <h3 className="font-display text-sm font-semibold text-white">
+                Reviewing match events and box score...
+              </h3>
+              <p className="mt-1 max-w-md text-xs text-zinc-400">
+                Inspecting goals, turning points, possession, shot efficiency, and lineups.
+              </p>
+            </div>
+          )}
+
+          {postMatchError && (
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-500/30 bg-rose-950/30 px-4 py-3 text-xs text-rose-200">
+              <div className="flex items-center gap-2">
+                <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
+                <span>{postMatchError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleAnalyzePostMatch(false)}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-rose-400/30 bg-rose-400/15 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-400/25"
+              >
+                <RefreshCw className="h-3.5 w-3.5" /> Retry
+              </button>
+            </div>
+          )}
+
+          {postReport && !analyzingPostMatch && (
+            <div className="space-y-5">
+              <SectionTitle
+                icon={FileText}
+                title="Post-Match Review"
+                right={
+                  <span className="font-mono text-[11px] text-zinc-500">
+                    Updated {new Date(post_match_report.generated_at).toLocaleDateString()}
+                  </span>
+                }
+              />
+
+              <div className="rounded-xl border border-white/[0.07] bg-[#08090c] p-4">
+                <h3 className="font-display text-base font-bold text-amber-200">
+                  {postReport.headline}
+                </h3>
+                <p className="mt-2 text-sm leading-relaxed text-zinc-200">
+                  {postReport.match_story}
+                </p>
+                {postReport.pre_match_comparison && (
+                  <p className="mt-3 border-t border-white/[0.06] pt-2.5 text-xs text-zinc-400">
+                    <span className="font-semibold text-zinc-300">Pre-match check: </span>
+                    {postReport.pre_match_comparison}
+                  </p>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <div className="rounded-xl border border-white/[0.06] bg-[#08090c]/70 p-4">
+                  <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                    Turning Points
+                  </h3>
+                  <ul className="space-y-2 text-xs text-zinc-300">
+                    {(postReport.turning_points || []).map((pt, i) => (
+                      <li key={i} className="flex items-start gap-2">
+                        <Zap className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-300" />
+                        <span>{pt}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
+                <div className="rounded-xl border border-white/[0.06] bg-[#08090c]/70 p-4">
+                  <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                    Tactical Takeaways
+                  </h3>
+                  <ul className="space-y-2 text-xs text-zinc-300">
+                    {(postReport.tactical_takeaways || []).map((tk, i) => (
+                      <li key={i} className="flex items-start gap-2">
+                        <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-300" />
+                        <span>{tk}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+
+              {(postReport.supporting_evidence || []).length > 0 && (
+                <div>
+                  <h3 className="mb-2.5 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                    <ClipboardList className="h-3.5 w-3.5 text-zinc-400" />
+                    Supporting Evidence
+                  </h3>
+                  <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+                    {postReport.supporting_evidence.map((ev, i) => (
+                      <div
+                        key={i}
+                        className="rounded-xl border border-white/[0.06] bg-[#08090c]/70 p-3.5"
+                      >
+                        <div className="mb-1 flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-semibold text-amber-200">
+                            {SOURCE_LABEL[ev.tool_name] || ev.tool_name}
+                          </span>
+                          <span className="font-mono text-[10px] text-zinc-500">{ev.as_of}</span>
+                        </div>
+                        <p className="text-xs leading-relaxed text-zinc-300">{ev.summary}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {(postReport.caveats_and_gaps || []).length > 0 && (
+                <div className="rounded-xl border border-amber-300/20 bg-amber-300/[0.04] p-3.5">
+                  <h3 className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-amber-200">
+                    <Info className="h-3.5 w-3.5 text-amber-300" />
+                    Notes &amp; Data Scope
+                  </h3>
+                  <ul className="space-y-1 text-xs text-zinc-300">
+                    {postReport.caveats_and_gaps.map((gap, i) => (
+                      <li key={i} className="flex items-start gap-2">
+                        <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0 text-amber-300/80" />
+                        <span>{gap}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Key Match Events Timeline (Goals, Cards, Subs) */}
+      {isFinished && keyEvents.length > 0 && (
+        <section className="rounded-2xl border border-white/[0.07] bg-[#0d0f14] p-5 sm:p-6">
+          <SectionTitle
+            icon={Zap}
+            title="Match Events"
+            right={
+              <button
+                type="button"
+                onClick={() => setShowAllEvents((v) => !v)}
+                className="cursor-pointer rounded-lg border border-white/[0.08] bg-[#08090c] px-2.5 py-1 text-[11px] font-medium text-zinc-300 hover:border-white/20"
+              >
+                {showAllEvents ? 'Key moments only' : `Show all (${keyEvents.length})`}
+              </button>
+            }
+          />
+          <div className="space-y-2">
+            {filteredEvents.map((ev, idx) => {
+              const isGoal = ev.category === 'goal';
+              const isCard = ev.category === 'card';
+              const isRed = (ev.type || '').toLowerCase().includes('red');
+              const sideLabel =
+                ev.side === 'home'
+                  ? fixture.home_team.short_name
+                  : ev.side === 'away'
+                    ? fixture.away_team.short_name
+                    : ev.team_name;
+              const headline =
+                ev.category === 'sub' && ev.players?.length >= 2
+                  ? `${ev.players[0]} on for ${ev.players[1]}`
+                  : ev.players?.[0]
+                    ? `${ev.players[0]} · ${ev.type}`
+                    : ev.text || ev.type;
+
+              return (
+                <div
+                  key={idx}
+                  className={`flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-xs ${
+                    isGoal
+                      ? 'border-amber-300/25 bg-amber-300/[0.05]'
+                      : 'border-white/[0.05] bg-[#08090c]'
+                  }`}
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span className="tabular-nums w-12 shrink-0 font-mono text-[11px] font-bold text-amber-200">
+                      {ev.minute || '—'}
+                    </span>
+                    <span
+                      className={`h-2 w-2 shrink-0 rounded-full ${
+                        isGoal
+                          ? 'bg-amber-300'
+                          : isCard
+                            ? isRed
+                              ? 'bg-rose-400'
+                              : 'bg-yellow-400'
+                            : 'bg-zinc-500'
+                      }`}
+                    />
+                    <span className="truncate font-medium text-zinc-100">{headline}</span>
+                  </div>
+                  <span className="shrink-0 font-mono text-[11px] text-zinc-400">{sideLabel}</span>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Match Box Score (Actual Full-Time Stats) */}
+      {isFinished && boxHome && boxAway && (
+        <section className="rounded-2xl border border-white/[0.07] bg-[#0d0f14] p-5 sm:p-6">
+          <SectionTitle
+            icon={BarChart3}
+            title="Match Stats"
+            right={
+              <div className="flex items-center gap-3 text-[11px] font-medium">
+                <span className="text-amber-200">{fixture.home_team.short_name}</span>
+                <span className="text-zinc-600">vs</span>
+                <span className="text-zinc-200">{fixture.away_team.short_name}</span>
+              </div>
+            }
+          />
+          <div className="grid grid-cols-1 gap-x-8 gap-y-4 md:grid-cols-2">
+            <StatCompareRow
+              label="Possession"
+              homeVal={boxHome.possession_pct}
+              awayVal={boxAway.possession_pct}
+              suffix="%"
+            />
+            <StatCompareRow
+              label="Total Shots"
+              homeVal={boxHome.total_shots}
+              awayVal={boxAway.total_shots}
+            />
+            <StatCompareRow
+              label="Shots on Target"
+              homeVal={boxHome.shots_on_target}
+              awayVal={boxAway.shots_on_target}
+            />
+            <StatCompareRow
+              label="Corners"
+              homeVal={boxHome.corners}
+              awayVal={boxAway.corners}
+            />
+            <StatCompareRow
+              label="Pass Accuracy"
+              homeVal={boxHome.pass_accuracy_pct}
+              awayVal={boxAway.pass_accuracy_pct}
+              suffix="%"
+            />
+            <StatCompareRow
+              label="Accurate Passes"
+              homeVal={boxHome.accurate_passes}
+              awayVal={boxAway.accurate_passes}
+            />
+            <StatCompareRow
+              label="Fouls Committed"
+              homeVal={boxHome.fouls}
+              awayVal={boxAway.fouls}
+              lowerIsBetter
+            />
+            <StatCompareRow
+              label="Clearances"
+              homeVal={boxHome.clearances}
+              awayVal={boxAway.clearances}
+            />
+            <StatCompareRow
+              label="Yellow Cards"
+              homeVal={boxHome.yellow_cards}
+              awayVal={boxAway.yellow_cards}
+              lowerIsBetter
+            />
+            <StatCompareRow
+              label="Saves"
+              homeVal={boxHome.saves}
+              awayVal={boxAway.saves}
+            />
+          </div>
+        </section>
+      )}
+
+      {/* Lineups & Formations */}
+      {isFinished && (match_facts?.lineups?.home || match_facts?.lineups?.away) && (
+        <section className="rounded-2xl border border-white/[0.07] bg-[#0d0f14] p-5 sm:p-6">
+          <SectionTitle icon={Users} title="Lineups & Formations" />
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            {[
+              { team: fixture.home_team, lineup: match_facts.lineups.home },
+              { team: fixture.away_team, lineup: match_facts.lineups.away },
+            ].map(({ team, lineup }) => (
+              <div
+                key={team.id}
+                className="rounded-xl border border-white/[0.06] bg-[#08090c] p-4"
+              >
+                <div className="mb-3 flex items-center justify-between border-b border-white/[0.06] pb-2">
+                  <span className="font-display text-sm font-bold text-white">
+                    {team.short_name}
+                  </span>
+                  {lineup?.formation && (
+                    <span className="rounded border border-amber-300/25 bg-amber-300/10 px-2 py-0.5 font-mono text-[11px] font-semibold text-amber-200">
+                      {lineup.formation}
+                    </span>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {(lineup?.starters || []).map((p, i) => (
+                    <span
+                      key={i}
+                      className="rounded-md border border-white/[0.06] bg-white/[0.03] px-2 py-1 text-[11px] text-zinc-200"
+                    >
+                      {p.jersey ? (
+                        <span className="mr-1 font-mono text-[10px] text-zinc-500">
+                          {p.jersey}
+                        </span>
+                      ) : null}
+                      {p.name}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Pre-Match Outlook (active pre-kickoff, or read-only archive on finished matches if one existed) */}
+      {(!isFinished || saved_report) && (
       <section className="rounded-2xl border border-white/[0.07] bg-[#0d0f14] p-5 sm:p-6">
         {!saved_report && !analyzing && (
           <div className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
@@ -421,9 +818,7 @@ export const MatchDetailPage = () => {
                 <h2 className="font-display text-base font-bold text-white">Pre-Match Outlook</h2>
                 <p className="mt-0.5 text-xs text-zinc-400">
                   {!canAnalyze
-                    ? isFinished
-                      ? 'Match completed. Pre-match outlook generation is closed after kickoff.'
-                      : 'Match already underway or closed. Pre-match outlook generation is only available before kickoff.'
+                    ? 'Match already underway or closed. Pre-match outlook generation is only available before kickoff.'
                     : detail.stale_report_exists
                       ? 'Table or match results have updated since the previous brief. Generate an updated outlook before kickoff.'
                       : 'Generate a tactical preview from league position, recent form, home/away splits, and season stats.'}
@@ -476,7 +871,7 @@ export const MatchDetailPage = () => {
           <div className="space-y-5">
             <SectionTitle
               icon={Compass}
-              title="Pre-Match Outlook"
+              title={isFinished ? 'Pre-Match Outlook (Saved Before Kickoff)' : 'Pre-Match Outlook'}
               right={
                 <span className="font-mono text-[11px] text-zinc-500">
                   Updated {new Date(saved_report.generated_at).toLocaleDateString()}
@@ -578,6 +973,7 @@ export const MatchDetailPage = () => {
           </div>
         )}
       </section>
+      )}
 
       {/* Side-by-Side Season Stats Comparison */}
       {hasStats && (

@@ -14,6 +14,7 @@ from backend.app.db.models import (
     CompetitionSeason,
     Fixture,
     IngestionRun,
+    MatchFact,
     MatchReport,
     Standing,
     Team,
@@ -511,6 +512,7 @@ def get_match_detail_payload(db: Session, match_id: int) -> dict[str, Any] | Non
     current_report = db.scalar(
         select(MatchReport).where(
             MatchReport.fixture_id == fx.id,
+            MatchReport.report_type == "PRE_MATCH",
             MatchReport.data_fingerprint == fingerprint,
         )
     )
@@ -518,7 +520,10 @@ def get_match_detail_payload(db: Session, match_id: int) -> dict[str, Any] | Non
     if current_report is None:
         any_prior_report = db.scalar(
             select(MatchReport)
-            .where(MatchReport.fixture_id == fx.id)
+            .where(
+                MatchReport.fixture_id == fx.id,
+                MatchReport.report_type == "PRE_MATCH",
+            )
             .order_by(desc(MatchReport.generated_at))
             .limit(1)
         )
@@ -526,6 +531,43 @@ def get_match_detail_payload(db: Session, match_id: int) -> dict[str, Any] | Non
     # For already started/finished matches, surface any pre-kickoff saved outlook read-only
     display_report = current_report or (any_prior_report if not can_analyze else None)
     stale_report_exists = bool(can_analyze and current_report is None and any_prior_report is not None)
+
+    match_fact = db.scalar(select(MatchFact).where(MatchFact.fixture_id == fx.id))
+    post_match_report = db.scalar(
+        select(MatchReport)
+        .where(
+            MatchReport.fixture_id == fx.id,
+            MatchReport.report_type == "POST_MATCH",
+        )
+        .order_by(desc(MatchReport.generated_at))
+        .limit(1)
+    )
+    can_post_match_analyze = bool(
+        fx.status in ("FINISHED", "AWARDED") and match_fact is not None and bool(match_fact.facts_json)
+    )
+
+    def _serialize_report_row(r: MatchReport | None) -> dict[str, Any] | None:
+        if r is None:
+            return None
+        return {
+            "id": r.id,
+            "fixture_id": r.fixture_id,
+            "report_type": r.report_type,
+            "data_fingerprint": r.data_fingerprint,
+            "model_used": r.model_used,
+            "data_as_of": r.data_as_of.isoformat() if r.data_as_of else None,
+            "generated_at": r.generated_at.isoformat(),
+            "report": r.report_json,
+            "evidence": r.evidence_json,
+        }
+
+    facts_payload = None
+    if match_fact is not None and match_fact.facts_json:
+        facts_payload = {
+            "provider": match_fact.provider,
+            "fetched_at": match_fact.fetched_at.isoformat() if match_fact.fetched_at else None,
+            **match_fact.facts_json,
+        }
 
     return {
         "fixture": {
@@ -540,7 +582,7 @@ def get_match_detail_payload(db: Session, match_id: int) -> dict[str, Any] | Non
             "is_live": is_fixture_live(fx),
             "home_score": fx.home_score,
             "away_score": fx.away_score,
-            "venue": fx.venue,
+            "venue": fx.venue or (facts_payload.get("venue") if facts_payload else None),
             "home_team": _serialize_team(fx.home_team),
             "away_team": _serialize_team(fx.away_team),
         },
@@ -573,26 +615,14 @@ def get_match_detail_payload(db: Session, match_id: int) -> dict[str, Any] | Non
                 else None
             ),
         },
+        "match_facts": facts_payload,
         "freshness": freshness,
         "data_fingerprint": fingerprint,
         "can_analyze": can_analyze,
+        "can_post_match_analyze": can_post_match_analyze,
         "stale_report_exists": stale_report_exists,
-        "saved_report": (
-            {
-                "id": display_report.id,
-                "fixture_id": display_report.fixture_id,
-                "data_fingerprint": display_report.data_fingerprint,
-                "model_used": display_report.model_used,
-                "data_as_of": (
-                    display_report.data_as_of.isoformat() if display_report.data_as_of else None
-                ),
-                "generated_at": display_report.generated_at.isoformat(),
-                "report": display_report.report_json,
-                "evidence": display_report.evidence_json,
-            }
-            if display_report
-            else None
-        ),
+        "saved_report": _serialize_report_row(display_report),
+        "post_match_report": _serialize_report_row(post_match_report),
     }
 
 

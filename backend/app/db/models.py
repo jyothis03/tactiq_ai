@@ -181,14 +181,35 @@ class TeamStat(Base):
     fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class MatchFact(Base):
+    __tablename__ = "match_facts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    fixture_id: Mapped[int] = mapped_column(
+        ForeignKey("fixtures.id", ondelete="CASCADE"), unique=True, nullable=False
+    )
+    provider: Mapped[str] = mapped_column(String(40), default="espn_summary", nullable=False)
+    external_event_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    facts_json: Mapped[dict[str, Any]] = mapped_column(JSONVariant, nullable=False)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class MatchReport(Base):
     __tablename__ = "match_reports"
     __table_args__ = (
-        UniqueConstraint("fixture_id", "data_fingerprint", name="uq_report_fixture_fingerprint"),
+        UniqueConstraint(
+            "fixture_id",
+            "report_type",
+            "data_fingerprint",
+            name="uq_report_fixture_type_fingerprint",
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     fixture_id: Mapped[int] = mapped_column(ForeignKey("fixtures.id", ondelete="CASCADE"), nullable=False)
+    report_type: Mapped[str] = mapped_column(
+        String(20), default="PRE_MATCH", server_default="PRE_MATCH", nullable=False
+    )
     data_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
     status: Mapped[str] = mapped_column(String(20), default="READY", nullable=False)
     report_json: Mapped[dict[str, Any]] = mapped_column(JSONVariant, nullable=False)

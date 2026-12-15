@@ -15,6 +15,7 @@ from sqlalchemy.orm import sessionmaker
 from backend.app.db.models import (
     Fixture,
     IngestionRun,
+    MatchFact,
     MatchReport,
     Standing,
     Team,
@@ -27,6 +28,7 @@ from backend.app.services.football_service import (
 )
 from backend.jobs.ingestion import (
     apply_espn_live_events,
+    ensure_post_match_facts,
     publish_football_data,
     record_failed_run,
     recover_backup_snapshot,
@@ -326,6 +328,145 @@ class IngestionAcceptanceTests(unittest.TestCase):
             with self.assertRaises(HTTPException) as ctx:
                 analyze_match(target_id, force=False, db=s)
             self.assertEqual(ctx.exception.status_code, 409)
+
+    def test_post_match_facts_and_post_match_review_flow(self) -> None:
+        with self.SessionFactory() as s:
+            publish_football_data(s, self.matches, self.standings)
+
+        with self.SessionFactory() as s:
+            finished_fx = s.scalar(
+                select(Fixture).where(Fixture.status == "FINISHED").limit(1)
+            )
+            upcoming_fx = s.scalar(
+                select(Fixture).where(Fixture.status == "TIMED").limit(1)
+            )
+            assert finished_fx is not None and upcoming_fx is not None
+            fin_id = finished_fx.id
+            up_id = upcoming_fx.id
+            home_name = finished_fx.home_team.name
+            away_name = finished_fx.away_team.name
+
+        sample_summary = {
+            "id": "401999777",
+            "gameInfo": {"venue": {"fullName": "Emirates Stadium"}, "attendance": 60100},
+            "boxscore": {
+                "teams": [
+                    {
+                        "homeAway": "home",
+                        "team": {"id": "359", "displayName": home_name},
+                        "statistics": [
+                            {"name": "possessionPct", "displayValue": "62.5"},
+                            {"name": "totalShots", "displayValue": "16"},
+                            {"name": "shotsOnTarget", "displayValue": "7"},
+                            {"name": "wonCorners", "displayValue": "8"},
+                            {"name": "accuratePasses", "displayValue": "510"},
+                            {"name": "totalPasses", "displayValue": "580"},
+                        ],
+                    },
+                    {
+                        "homeAway": "away",
+                        "team": {"id": "349", "displayName": away_name},
+                        "statistics": [
+                            {"name": "possessionPct", "displayValue": "37.5"},
+                            {"name": "totalShots", "displayValue": "7"},
+                            {"name": "shotsOnTarget", "displayValue": "2"},
+                            {"name": "wonCorners", "displayValue": "3"},
+                            {"name": "accuratePasses", "displayValue": "280"},
+                            {"name": "totalPasses", "displayValue": "355"},
+                        ],
+                    },
+                ]
+            },
+            "keyEvents": [
+                {
+                    "clock": {"displayValue": "24'"},
+                    "type": {"text": "Goal"},
+                    "scoringPlay": True,
+                    "team": {"id": "359", "displayName": home_name},
+                    "participants": [{"athlete": {"displayName": "Bukayo Saka"}}],
+                    "text": "Goal! 1-0",
+                }
+            ],
+            "rosters": [
+                {
+                    "homeAway": "home",
+                    "formation": "4-3-3",
+                    "roster": [
+                        {"starter": True, "jersey": "7", "position": {"abbreviation": "RW"}, "athlete": {"displayName": "Bukayo Saka"}},
+                    ],
+                },
+                {
+                    "homeAway": "away",
+                    "formation": "4-2-3-1",
+                    "roster": [
+                        {"starter": True, "jersey": "1", "position": {"abbreviation": "GK"}, "athlete": {"displayName": "Mark Travers"}},
+                    ],
+                },
+            ],
+        }
+
+        with self.SessionFactory() as s:
+            fx = s.get(Fixture, fin_id)
+            fact = ensure_post_match_facts(s, fx, summary_override=sample_summary)
+            self.assertIsNotNone(fact)
+            self.assertEqual(fact.facts_json["boxscore"]["home"]["possession_pct"], 62.5)
+            self.assertEqual(fact.facts_json["boxscore"]["home"]["pass_accuracy_pct"], 87.9)
+            self.assertEqual(len(fact.facts_json["key_events"]), 1)
+
+            # Seed an earlier pre-match report on the same fixture to verify PRE_MATCH + POST_MATCH coexistence
+            fp = compute_match_data_fingerprint(s, fx)
+            s.add(
+                MatchReport(
+                    fixture_id=fin_id,
+                    report_type="PRE_MATCH",
+                    data_fingerprint="pre_kickoff_fp",
+                    status="READY",
+                    report_json={"predicted_outcome": "HOME_WIN", "scoreline_lean": "2-0", "qualitative_confidence": "MEDIUM", "confidence_rationale": "r", "tactical_reasoning": "t", "key_factors": ["f"], "supporting_evidence": [], "caveats_and_gaps": ["c"]},
+                    evidence_json=[],
+                    model_used="test",
+                )
+            )
+            s.commit()
+
+            detail = get_match_detail_payload(s, fin_id)
+            self.assertFalse(detail["can_analyze"])
+            self.assertTrue(detail["can_post_match_analyze"])
+            self.assertIsNotNone(detail["match_facts"])
+            self.assertIsNotNone(detail["saved_report"])
+            self.assertIsNone(detail["post_match_report"])
+
+            from fastapi import HTTPException
+            from backend.app.api.predict import analyze_post_match
+
+            with self.assertRaises(HTTPException) as ctx:
+                analyze_post_match(up_id, force=False, db=s)
+            self.assertEqual(ctx.exception.status_code, 409)
+
+            mock_post = {
+                "fixture_id": fin_id,
+                "report_type": "POST_MATCH",
+                "data_fingerprint": fp,
+                "model_used": "test-mock",
+                "data_as_of": datetime.now(timezone.utc),
+                "report": {
+                    "headline": "Home side control possession in clinical win",
+                    "match_story": "Grounded post-match review.",
+                    "turning_points": ["24': Bukayo Saka opener"],
+                    "tactical_takeaways": ["62.5% possession and 16 shots"],
+                    "pre_match_comparison": "Aligned with Home Win Lean",
+                    "supporting_evidence": [],
+                    "caveats_and_gaps": ["Per-match xG unavailable"],
+                },
+                "evidence": [],
+            }
+            with patch("backend.app.api.predict.generate_post_match_report", return_value=mock_post):
+                res_post = analyze_post_match(fin_id, force=False, db=s)
+                self.assertEqual(res_post["report_type"], "POST_MATCH")
+                self.assertEqual(res_post["report"]["headline"], "Home side control possession in clinical win")
+
+            detail_after = get_match_detail_payload(s, fin_id)
+            self.assertIsNotNone(detail_after["post_match_report"])
+            self.assertIsNotNone(detail_after["saved_report"])
 
 
 if __name__ == "__main__":

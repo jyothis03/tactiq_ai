@@ -21,6 +21,7 @@ from backend.app.db.models import (
     Fixture,
     FixtureProviderId,
     IngestionRun,
+    MatchFact,
     MatchReport,
     Standing,
     Team,
@@ -38,6 +39,7 @@ logger = logging.getLogger(__name__)
 FOOTBALL_DATA_BASE = "https://api.football-data.org/v4"
 STRIKER_STATS_URL = "https://mcp.strikerapi.com/v1/get_team_stats"
 ESPN_SCOREBOARD_URL = "https://site.api.espn.com/apis/site/v2/sports/soccer/eng.1/scoreboard"
+ESPN_SUMMARY_URL = "https://site.api.espn.com/apis/site/v2/sports/soccer/eng.1/summary"
 
 _LIVE_SYNC_LOCK = threading.Lock()
 _LAST_LIVE_SYNC_AT: dict[str, datetime] = {}
@@ -837,6 +839,7 @@ def run_upcoming_analysis_job(
             existing = session.scalar(
                 select(MatchReport).where(
                     MatchReport.fixture_id == fx.id,
+                    MatchReport.report_type == "PRE_MATCH",
                     MatchReport.data_fingerprint == fp,
                 )
             )
@@ -850,6 +853,7 @@ def run_upcoming_analysis_job(
                 session.add(
                     MatchReport(
                         fixture_id=fx.id,
+                        report_type="PRE_MATCH",
                         data_fingerprint=result["data_fingerprint"],
                         status="READY",
                         report_json=result["report"],
@@ -1326,5 +1330,216 @@ def maybe_refresh_live_scores(
         )
     except Exception as exc:
         logger.warning("On-demand ESPN live score check failed: %s", exc)
+        db.rollback()
+        return None
+
+
+def _num_val(raw: Any, *, as_float: bool = False) -> int | float | None:
+    if raw is None or raw == "":
+        return None
+    try:
+        cleaned = str(raw).replace("%", "").strip()
+        return round(float(cleaned), 1) if as_float else int(float(cleaned))
+    except (TypeError, ValueError):
+        return None
+
+
+def parse_espn_summary_payload(summary: dict[str, Any]) -> dict[str, Any]:
+    """Normalize ESPN /summary boxscore, key events, and rosters into stable match facts."""
+    boxscore_teams = (summary.get("boxscore") or {}).get("teams") or []
+    boxscore: dict[str, dict[str, Any]] = {}
+    team_ids_by_side: dict[str, str] = {}
+    team_names_by_side: dict[str, str] = {}
+
+    for tm in boxscore_teams:
+        side = str(tm.get("homeAway") or "").lower()
+        if side not in ("home", "away"):
+            continue
+        team_meta = tm.get("team") or {}
+        if team_meta.get("id"):
+            team_ids_by_side[str(team_meta["id"])] = side
+        if team_meta.get("displayName"):
+            team_names_by_side[_normalize_name(str(team_meta["displayName"]))] = side
+
+        raw_stats = {
+            str(st.get("name")): st.get("displayValue")
+            for st in (tm.get("statistics") or [])
+            if st.get("name")
+        }
+        acc_passes = _num_val(raw_stats.get("accuratePasses"))
+        tot_passes = _num_val(raw_stats.get("totalPasses"))
+        pass_acc = (
+            round((acc_passes / tot_passes) * 100, 1)
+            if acc_passes is not None and tot_passes and tot_passes > 0
+            else None
+        )
+        boxscore[side] = {
+            "possession_pct": _num_val(raw_stats.get("possessionPct"), as_float=True),
+            "total_shots": _num_val(raw_stats.get("totalShots")),
+            "shots_on_target": _num_val(raw_stats.get("shotsOnTarget")),
+            "blocked_shots": _num_val(raw_stats.get("blockedShots")),
+            "corners": _num_val(raw_stats.get("wonCorners")),
+            "fouls": _num_val(raw_stats.get("foulsCommitted")),
+            "yellow_cards": _num_val(raw_stats.get("yellowCards")),
+            "red_cards": _num_val(raw_stats.get("redCards")),
+            "offsides": _num_val(raw_stats.get("offsides")),
+            "saves": _num_val(raw_stats.get("saves")),
+            "accurate_passes": acc_passes,
+            "total_passes": tot_passes,
+            "pass_accuracy_pct": pass_acc,
+            "tackles": _num_val(raw_stats.get("totalTackles")),
+            "interceptions": _num_val(raw_stats.get("interceptions")),
+            "clearances": _num_val(raw_stats.get("effectiveClearance") or raw_stats.get("totalClearance")),
+        }
+
+    key_events: list[dict[str, Any]] = []
+    for ke in summary.get("keyEvents") or []:
+        t_obj = ke.get("type") or {}
+        type_text = str(t_obj.get("text") or "").strip()
+        is_goal = bool(ke.get("scoringPlay"))
+        lower_t = type_text.lower()
+
+        if is_goal or "goal" in lower_t or "penalty" in lower_t:
+            category = "goal" if is_goal or "scored" in lower_t or "own goal" in lower_t else "other"
+        elif "card" in lower_t:
+            category = "card"
+        elif "substitution" in lower_t:
+            category = "sub"
+        else:
+            continue
+
+        ev_team = ke.get("team") or {}
+        ev_tid = str(ev_team.get("id") or "")
+        ev_tname = str(ev_team.get("displayName") or "")
+        side = team_ids_by_side.get(ev_tid) or team_names_by_side.get(_normalize_name(ev_tname))
+
+        players = [
+            str((p.get("athlete") or {}).get("displayName"))
+            for p in (ke.get("participants") or [])
+            if (p.get("athlete") or {}).get("displayName")
+        ]
+        key_events.append(
+            {
+                "minute": str((ke.get("clock") or {}).get("displayValue") or ""),
+                "type": type_text,
+                "category": category,
+                "is_goal": is_goal,
+                "side": side,
+                "team_name": ev_tname,
+                "players": players,
+                "text": str(ke.get("text") or ""),
+            }
+        )
+
+    lineups: dict[str, dict[str, Any]] = {}
+    for r in summary.get("rosters") or []:
+        side = str(r.get("homeAway") or "").lower()
+        if side not in ("home", "away"):
+            continue
+        starters = []
+        subs = []
+        for entry in r.get("roster") or []:
+            athlete = entry.get("athlete") or {}
+            player_info = {
+                "name": athlete.get("displayName") or athlete.get("shortName"),
+                "jersey": entry.get("jersey"),
+                "position": (entry.get("position") or {}).get("abbreviation"),
+                "subbed_in": bool(entry.get("subbedIn")),
+                "subbed_out": bool(entry.get("subbedOut")),
+            }
+            if entry.get("starter"):
+                starters.append(player_info)
+            else:
+                subs.append(player_info)
+        lineups[side] = {
+            "formation": r.get("formation"),
+            "starters": starters,
+            "subs": subs,
+        }
+
+    game_info = summary.get("gameInfo") or {}
+    return {
+        "boxscore": boxscore,
+        "key_events": key_events,
+        "lineups": lineups,
+        "venue": (game_info.get("venue") or {}).get("fullName"),
+        "attendance": game_info.get("attendance"),
+    }
+
+
+def ensure_post_match_facts(
+    db: Session,
+    fixture: Fixture,
+    *,
+    summary_override: dict[str, Any] | None = None,
+) -> MatchFact | None:
+    """Return cached post-match ESPN boxscore/events/lineups, fetching lazily once per finished match."""
+    if fixture.status not in ("FINISHED", "AWARDED"):
+        return None
+
+    existing = db.scalar(select(MatchFact).where(MatchFact.fixture_id == fixture.id))
+    if existing is not None:
+        return existing
+
+    if summary_override is not None:
+        parsed = parse_espn_summary_payload(summary_override)
+        fact = MatchFact(
+            fixture_id=fixture.id,
+            provider="espn_summary",
+            external_event_id=str(summary_override.get("id") or "override"),
+            facts_json=parsed,
+        )
+        db.add(fact)
+        db.commit()
+        db.refresh(fact)
+        return fact
+
+    try:
+        espn_map = db.scalar(
+            select(FixtureProviderId).where(
+                FixtureProviderId.fixture_id == fixture.id,
+                FixtureProviderId.provider == "espn",
+            )
+        )
+        if espn_map is None:
+            ko_utc = (
+                fixture.utc_kickoff
+                if fixture.utc_kickoff.tzinfo
+                else fixture.utc_kickoff.replace(tzinfo=timezone.utc)
+            )
+            date_str = ko_utc.astimezone(timezone.utc).strftime("%Y%m%d")
+            events = fetch_espn_events([date_str], timeout=5.0)
+            apply_espn_live_events(db, events, record_noop=False)
+            espn_map = db.scalar(
+                select(FixtureProviderId).where(
+                    FixtureProviderId.fixture_id == fixture.id,
+                    FixtureProviderId.provider == "espn",
+                )
+            )
+
+        if espn_map is None:
+            return None
+
+        with httpx.Client(timeout=6.0) as client:
+            resp = client.get(ESPN_SUMMARY_URL, params={"event": espn_map.external_id})
+            resp.raise_for_status()
+            summary_json = resp.json()
+
+        parsed = parse_espn_summary_payload(summary_json)
+        if not parsed.get("boxscore") and not parsed.get("key_events"):
+            return None
+
+        fact = MatchFact(
+            fixture_id=fixture.id,
+            provider="espn_summary",
+            external_event_id=espn_map.external_id,
+            facts_json=parsed,
+        )
+        db.add(fact)
+        db.commit()
+        db.refresh(fact)
+        return fact
+    except Exception as exc:
+        logger.warning("Lazy ESPN match summary fetch failed for fixture %s: %s", fixture.id, exc)
         db.rollback()
         return None
