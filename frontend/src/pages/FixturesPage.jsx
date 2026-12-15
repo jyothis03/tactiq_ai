@@ -60,6 +60,30 @@ const buildPageRange = (current, total) => {
   return out;
 };
 
+const buildMatchdayWindow = (matchdays, anchorMd, windowSize = 9) => {
+  if (!matchdays.length) return { items: [], hasStartGap: false, hasEndGap: false };
+  if (matchdays.length <= windowSize) {
+    return { items: matchdays, hasStartGap: false, hasEndGap: false };
+  }
+
+  const idx = Math.max(0, matchdays.indexOf(anchorMd));
+  const half = Math.floor(windowSize / 2);
+  let start = Math.max(0, idx - half);
+  let end = start + windowSize;
+  if (end > matchdays.length) {
+    end = matchdays.length;
+    start = Math.max(0, end - windowSize);
+  }
+
+  return {
+    items: matchdays.slice(start, end),
+    hasStartGap: start > 1,
+    hasEndGap: end < matchdays.length - 1,
+    showFirst: start > 0,
+    showLast: end < matchdays.length,
+  };
+};
+
 const FeaturedMatch = ({ fixture }) => {
   const kickoff = formatKickoff(fixture.utc_kickoff);
 
@@ -134,6 +158,7 @@ export const FixturesPage = () => {
 
   const [view, setView] = useState(initialView);
   const [selectedMatchday, setSelectedMatchday] = useState(initialMd);
+  const [railCenterMd, setRailCenterMd] = useState(null);
   const [search, setSearch] = useState(initialSearch);
   const [page, setPage] = useState(1);
   const [snapshot, setSnapshot] = useState(null);
@@ -290,6 +315,25 @@ export const FixturesPage = () => {
   const relativeUpdated = formatRelative(freshness?.last_successful_refresh, snapshot?.receivedAt);
   const pageNumbers = buildPageRange(safePage, totalPages);
 
+  const defaultAnchorMd =
+    selectedMatchday !== 'ALL'
+      ? Number(selectedMatchday)
+      : railCenterMd ?? data?.fixtures?.[0]?.matchday ?? matchdays[0] ?? 1;
+  const mdWindow = buildMatchdayWindow(matchdays, defaultAnchorMd, 9);
+
+  const stepMatchdayRail = (delta) => {
+    if (!matchdays.length) return;
+    if (selectedMatchday !== 'ALL') {
+      const idx = matchdays.indexOf(Number(selectedMatchday));
+      const nextIdx = Math.max(0, Math.min(matchdays.length - 1, idx + delta));
+      handleMatchdayChange(String(matchdays[nextIdx]));
+      return;
+    }
+    const idx = Math.max(0, matchdays.indexOf(defaultAnchorMd));
+    const nextIdx = Math.max(0, Math.min(matchdays.length - 1, idx + delta * 5));
+    setRailCenterMd(matchdays[nextIdx]);
+  };
+
   const featuredFixture = !loading && !error && view === 'upcoming' && initialMd === 'ALL' && !initialSearch
     ? data?.fixtures?.find((fixture) => ['TIMED', 'SCHEDULED'].includes(fixture.status)
       && new Date(fixture.utc_kickoff).getTime() > snapshot.receivedAt)
@@ -365,21 +409,96 @@ export const FixturesPage = () => {
         {matchdays.length > 1 && !loading && !error && (
           <div className="matchday-rail" role="group" aria-label="Select a matchday">
             <span className="eyebrow rail-label">Matchday</span>
-            <div className="matchday-pills">
-              <button type="button" onClick={() => handleMatchdayChange('ALL')} aria-pressed={selectedMatchday === 'ALL'}>
-                All
+            <button
+              type="button"
+              className="rail-all-btn"
+              onClick={() => {
+                setRailCenterMd(null);
+                handleMatchdayChange('ALL');
+              }}
+              aria-pressed={selectedMatchday === 'ALL'}
+            >
+              All
+            </button>
+            <span className="rail-divider" aria-hidden="true" />
+
+            <div className="matchday-stepper">
+              <button
+                type="button"
+                className="rail-nav-btn"
+                onClick={() => stepMatchdayRail(-1)}
+                disabled={
+                  selectedMatchday !== 'ALL'
+                    ? matchdays.indexOf(Number(selectedMatchday)) <= 0
+                    : mdWindow.items[0] === matchdays[0]
+                }
+                aria-label="Previous matchdays"
+              >
+                <ChevronLeft size={15} aria-hidden="true" />
               </button>
-              {matchdays.map((md) => (
-                <button
-                  key={md}
-                  type="button"
-                  onClick={() => handleMatchdayChange(String(md))}
-                  aria-label={`Matchday ${md}`}
-                  aria-pressed={String(selectedMatchday) === String(md)}
-                >
-                  {md}
-                </button>
-              ))}
+
+              <div className="matchday-pills">
+                {mdWindow.showFirst && (
+                  <>
+                    <button
+                      type="button"
+                      className="rail-edge-btn"
+                      onClick={() => handleMatchdayChange(String(matchdays[0]))}
+                      aria-label={`Matchday ${matchdays[0]}`}
+                      aria-pressed={String(selectedMatchday) === String(matchdays[0])}
+                    >
+                      {matchdays[0]}
+                    </button>
+                    {mdWindow.hasStartGap && <span className="rail-ellipsis" aria-hidden="true">…</span>}
+                  </>
+                )}
+
+                {mdWindow.items.map((md, idx) => {
+                  const isActive = String(selectedMatchday) === String(md);
+                  const isOuter = !isActive && (idx < 2 || idx >= mdWindow.items.length - 2);
+                  return (
+                    <button
+                      key={md}
+                      type="button"
+                      className={isOuter ? 'rail-outer-pill' : undefined}
+                      onClick={() => handleMatchdayChange(String(md))}
+                      aria-label={`Matchday ${md}`}
+                      aria-pressed={isActive}
+                    >
+                      {md}
+                    </button>
+                  );
+                })}
+
+                {mdWindow.showLast && (
+                  <>
+                    {mdWindow.hasEndGap && <span className="rail-ellipsis" aria-hidden="true">…</span>}
+                    <button
+                      type="button"
+                      className="rail-edge-btn"
+                      onClick={() => handleMatchdayChange(String(matchdays[matchdays.length - 1]))}
+                      aria-label={`Matchday ${matchdays[matchdays.length - 1]}`}
+                      aria-pressed={String(selectedMatchday) === String(matchdays[matchdays.length - 1])}
+                    >
+                      {matchdays[matchdays.length - 1]}
+                    </button>
+                  </>
+                )}
+              </div>
+
+              <button
+                type="button"
+                className="rail-nav-btn"
+                onClick={() => stepMatchdayRail(1)}
+                disabled={
+                  selectedMatchday !== 'ALL'
+                    ? matchdays.indexOf(Number(selectedMatchday)) >= matchdays.length - 1
+                    : mdWindow.items[mdWindow.items.length - 1] === matchdays[matchdays.length - 1]
+                }
+                aria-label="Next matchdays"
+              >
+                <ChevronRight size={15} aria-hidden="true" />
+              </button>
             </div>
           </div>
         )}
