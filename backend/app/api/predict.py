@@ -25,6 +25,7 @@ from backend.app.services.football_service import (
     get_match_detail_payload,
     get_standings_payload,
 )
+from backend.jobs.ingestion import maybe_refresh_live_scores
 
 router = APIRouter(prefix="/api/v1", tags=["football-analytics"])
 
@@ -48,11 +49,13 @@ def list_fixtures(
     search: str | None = Query(None),
     db: Session = Depends(get_db),
 ):
+    maybe_refresh_live_scores(db)
     return get_fixtures_list(db, view=view, matchday=matchday, search=search)
 
 
 @router.get("/matches/{match_id}")
 def get_match_detail(match_id: int, db: Session = Depends(get_db)):
+    maybe_refresh_live_scores(db)
     payload = get_match_detail_payload(db, match_id)
     if payload is None:
         raise HTTPException(status_code=404, detail=f"Match {match_id} not found")

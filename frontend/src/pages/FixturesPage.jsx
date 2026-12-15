@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { fetchFixtures } from '../services/api';
+import { isFixtureAwaitingFt, isFixtureInActiveWindow, isFixtureLive } from '../lib/utils';
 import { TeamCrest } from '../components/ui/TeamCrest';
 import { AnimatedTabs } from '../components/ui/AnimatedTabs';
 
@@ -118,6 +119,24 @@ export const FixturesPage = () => {
       cancelled = true;
     };
   }, [initialView, initialMd, initialSearch]);
+
+  // Auto-refresh silently every 60s whenever a match on screen is inside the active live window
+  useEffect(() => {
+    const items = data?.fixtures || [];
+    if (!items.some((fx) => isFixtureLive(fx) || isFixtureInActiveWindow(fx))) return undefined;
+
+    const timer = setInterval(() => {
+      fetchFixtures({
+        view,
+        matchday: selectedMatchday === 'ALL' ? null : Number(selectedMatchday),
+        search,
+      })
+        .then((res) => setData(res))
+        .catch(() => {});
+    }, 60000);
+
+    return () => clearInterval(timer);
+  }, [data, view, selectedMatchday, search]);
 
   const syncQueryParams = (nextView, nextMd, nextSearch) => {
     const next = {};
@@ -385,7 +404,8 @@ export const FixturesPage = () => {
                 {items.map((fx, idx) => {
                   const ko = formatKickoff(fx.utc_kickoff);
                   const isFinished = fx.status === 'FINISHED' || fx.status === 'AWARDED';
-                  const isLive = fx.status === 'IN_PLAY' || fx.status === 'PAUSED';
+                  const isLive = isFixtureLive(fx);
+                  const isAwaitingFt = isFixtureAwaitingFt(fx);
                   const isPostponed = fx.status === 'POSTPONED' || fx.status === 'CANCELLED';
                   const hasScore = fx.home_score !== null && fx.away_score !== null;
 
@@ -410,6 +430,15 @@ export const FixturesPage = () => {
                           <div className="inline-flex items-center gap-1.5 rounded-md border border-emerald-400/35 bg-emerald-400/10 px-1.5 py-0.5 font-mono text-[10px] font-bold text-emerald-300">
                             <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
                             LIVE
+                          </div>
+                        ) : isAwaitingFt ? (
+                          <div>
+                            <span className="block font-mono text-[10px] font-semibold text-zinc-400">
+                              Pending
+                            </span>
+                            <span className="block font-mono text-[10px] text-zinc-500">
+                              {ko.shortDate}
+                            </span>
                           </div>
                         ) : isFinished ? (
                           <div>

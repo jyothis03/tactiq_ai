@@ -23,8 +23,10 @@ from backend.app.db.session import Base
 from backend.app.services.football_service import (
     compute_match_data_fingerprint,
     get_match_detail_payload,
+    is_fixture_live,
 )
 from backend.jobs.ingestion import (
+    apply_espn_live_events,
     publish_football_data,
     record_failed_run,
     recover_backup_snapshot,
@@ -241,6 +243,80 @@ class IngestionAcceptanceTests(unittest.TestCase):
             self.assertEqual(third["reports_generated"], 1)
             with self.SessionFactory() as s:
                 self.assertEqual(len(s.scalars(select(MatchReport)).all()), 2)
+
+    def test_espn_live_scores_and_two_hour_live_guard(self) -> None:
+        with self.SessionFactory() as s:
+            publish_football_data(s, self.matches, self.standings)
+
+        with self.SessionFactory() as s:
+            target = s.scalar(
+                select(Fixture)
+                .where(Fixture.status == "TIMED")
+                .order_by(Fixture.utc_kickoff.asc())
+                .limit(1)
+            )
+            self.assertIsNotNone(target)
+            target_id = target.id
+            ko = target.utc_kickoff
+            home_name = target.home_team.name
+            away_name = target.away_team.name
+
+        # 1) ESPN pushes live 1-0 score while Football-Data still lags
+        live_event = [
+            {
+                "id": "401999001",
+                "date": ko.isoformat(),
+                "status": {"type": {"name": "STATUS_IN_PROGRESS", "state": "in", "completed": False}},
+                "competitions": [
+                    {
+                        "competitors": [
+                            {"homeAway": "home", "score": "1", "team": {"id": "9001", "displayName": home_name}},
+                            {"homeAway": "away", "score": "0", "team": {"id": "9002", "displayName": away_name}},
+                        ]
+                    }
+                ],
+            }
+        ]
+        with self.SessionFactory() as s:
+            res = apply_espn_live_events(s, live_event, record_noop=True)
+            self.assertEqual(res["fixtures_updated"], 1)
+
+        with self.SessionFactory() as s:
+            fx = s.get(Fixture, target_id)
+            self.assertEqual(fx.status, "IN_PLAY")
+            self.assertEqual((fx.home_score, fx.away_score), (1, 0))
+            # 2-hour live guard: True at +1h, False at +2h05m
+            self.assertTrue(is_fixture_live(fx, now_utc=ko + timedelta(hours=1)))
+            self.assertFalse(is_fixture_live(fx, now_utc=ko + timedelta(hours=2, minutes=5)))
+
+        # 2) ESPN pushes final 2-0 score, then lagged Football-Data re-import must NOT erase it
+        ft_event = [
+            {
+                "id": "401999001",
+                "date": ko.isoformat(),
+                "status": {"type": {"name": "STATUS_FULL_TIME", "state": "post", "completed": True}},
+                "competitions": [
+                    {
+                        "competitors": [
+                            {"homeAway": "home", "score": "2", "team": {"id": "9001", "displayName": home_name}},
+                            {"homeAway": "away", "score": "0", "team": {"id": "9002", "displayName": away_name}},
+                        ]
+                    }
+                ],
+            }
+        ]
+        with self.SessionFactory() as s:
+            res_ft = apply_espn_live_events(s, ft_event, record_noop=True)
+            self.assertEqual(res_ft["fixtures_updated"], 1)
+
+        with self.SessionFactory() as s:
+            publish_football_data(s, self.matches, self.standings)
+
+        with self.SessionFactory() as s:
+            fx = s.get(Fixture, target_id)
+            self.assertEqual(fx.status, "FINISHED")
+            self.assertEqual((fx.home_score, fx.away_score), (2, 0))
+            self.assertFalse(is_fixture_live(fx, now_utc=ko + timedelta(hours=1)))
 
 
 if __name__ == "__main__":

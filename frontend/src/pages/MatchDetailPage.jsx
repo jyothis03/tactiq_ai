@@ -21,6 +21,7 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { analyzeMatch, fetchMatchDetail } from '../services/api';
+import { isFixtureAwaitingFt, isFixtureInActiveWindow, isFixtureLive } from '../lib/utils';
 import { TeamCrest } from '../components/ui/TeamCrest';
 
 const OUTCOME_LABEL = {
@@ -178,6 +179,20 @@ export const MatchDetailPage = () => {
     };
   }, [matchId]);
 
+  // Silent 60s refresh when the match is live or inside the active kickoff window
+  useEffect(() => {
+    const fx = detail?.fixture;
+    if (!fx || (!isFixtureLive(fx) && !isFixtureInActiveWindow(fx))) return undefined;
+
+    const timer = setInterval(() => {
+      fetchMatchDetail(matchId)
+        .then((res) => setDetail(res))
+        .catch(() => {});
+    }, 60000);
+
+    return () => clearInterval(timer);
+  }, [detail?.fixture, matchId]);
+
   const handleAnalyze = async (force = false) => {
     setAnalyzing(true);
     setAnalyzeError(null);
@@ -249,8 +264,9 @@ export const MatchDetailPage = () => {
     detail;
   const ko = new Date(fixture.utc_kickoff);
   const report = saved_report?.report;
-  const isFinished = fixture.status === 'FINISHED';
-  const isLive = fixture.status === 'IN_PLAY' || fixture.status === 'PAUSED';
+  const isFinished = fixture.status === 'FINISHED' || fixture.status === 'AWARDED';
+  const isLive = isFixtureLive(fixture);
+  const isAwaitingFt = isFixtureAwaitingFt(fixture);
   const hasStats = team_stats?.home || team_stats?.away;
 
   return (
@@ -337,7 +353,7 @@ export const MatchDetailPage = () => {
 
           {/* Center Score / Time */}
           <div className="flex flex-col items-center justify-center gap-1.5">
-            {(isFinished || isLive) && fixture.home_score !== null ? (
+            {fixture.home_score !== null && fixture.away_score !== null ? (
               <>
                 <div
                   className={`tabular-nums rounded-xl border px-4 py-2 font-mono text-2xl font-bold sm:text-3xl ${
@@ -349,7 +365,7 @@ export const MatchDetailPage = () => {
                   {fixture.home_score} - {fixture.away_score}
                 </div>
                 <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
-                  {isLive ? 'Live' : 'Full Time'}
+                  {isLive ? 'Live' : isAwaitingFt ? 'Pending Result' : isFinished ? 'Full Time' : fixture.status}
                 </span>
               </>
             ) : (
@@ -362,7 +378,11 @@ export const MatchDetailPage = () => {
                   })}
                 </div>
                 <span className="font-mono text-[10px] uppercase tracking-wider text-zinc-500">
-                  {fixture.status === 'POSTPONED' ? 'Postponed' : 'Kickoff'}
+                  {fixture.status === 'POSTPONED'
+                    ? 'Postponed'
+                    : isAwaitingFt
+                      ? 'Awaiting Result'
+                      : 'Kickoff'}
                 </span>
               </>
             )}

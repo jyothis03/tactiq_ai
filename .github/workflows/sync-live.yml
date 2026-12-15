@@ -1,0 +1,42 @@
+name: Sync Live Match Scores (ESPN)
+
+on:
+  schedule:
+    # Every 15 minutes off-peak; skips HTTP calls automatically when no open matchday window exists
+    - cron: "7,22,37,52 * * * *"
+  workflow_dispatch:
+
+jobs:
+  sync-live:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install backend dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run ESPN live scoreboard sync
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DATABASE_URL_UNPOOLED: ${{ secrets.DATABASE_URL_UNPOOLED }}
+        run: |
+          if [ -z "$DATABASE_URL" ] && [ -z "$DATABASE_URL_UNPOOLED" ]; then
+            echo "Missing DATABASE_URL / DATABASE_URL_UNPOOLED secret."
+            exit 1
+          fi
+          set -o pipefail
+          if ! python -m backend.jobs.refresh sync-live --season 2026 2>&1 | tee /tmp/refresh.log; then
+            ERR_LINE=$(grep -E '(Error|Exception|sqlalchemy\.|psycopg\.|httpx\.):' /tmp/refresh.log | tail -n 1 || true)
+            if [ -z "$ERR_LINE" ]; then
+              ERR_LINE=$(grep -v '^$' /tmp/refresh.log | tail -n 1 || true)
+            fi
+            ERR_LINE=$(printf '%s' "$ERR_LINE" | sed -E 's#://[^@[:space:]]+@#://***@#g')
+            if [ -n "$ERR_LINE" ]; then
+              echo "::error::$ERR_LINE"
+            fi
+            exit 1
+          fi

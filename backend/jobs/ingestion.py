@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
+import threading
 from datetime import datetime, timedelta, timezone
 import time
 from pathlib import Path
@@ -31,8 +33,33 @@ from backend.app.services.ai_service import (
 )
 from backend.app.services.football_service import compute_match_data_fingerprint
 
+logger = logging.getLogger(__name__)
+
 FOOTBALL_DATA_BASE = "https://api.football-data.org/v4"
 STRIKER_STATS_URL = "https://mcp.strikerapi.com/v1/get_team_stats"
+ESPN_SCOREBOARD_URL = "https://site.api.espn.com/apis/site/v2/sports/soccer/eng.1/scoreboard"
+
+_LIVE_SYNC_LOCK = threading.Lock()
+_LAST_LIVE_SYNC_AT: dict[str, datetime] = {}
+
+_ESPN_NAME_ALIASES = {
+    "spurs": "tottenham hotspur",
+    "tottenham": "tottenham hotspur",
+    "man utd": "manchester united",
+    "man united": "manchester united",
+    "man city": "manchester city",
+    "nottm forest": "nottingham forest",
+    "nottingham": "nottingham forest",
+    "c palace": "crystal palace",
+    "brighton": "brighton hove albion",
+    "brighton hove": "brighton hove albion",
+    "newcastle": "newcastle united",
+    "leeds": "leeds united",
+    "hull": "hull city",
+    "coventry": "coventry city",
+    "ipswich": "ipswich town",
+    "wolves": "wolverhampton wanderers",
+}
 
 VALID_STATUSES = {
     "SCHEDULED",
@@ -316,7 +343,7 @@ def publish_football_data(
             away_team = teams_by_ext[str(m["awayTeam"]["id"])]
 
             ft = (m.get("score") or {}).get("fullTime") or {}
-            if status == "FINISHED":
+            if status in ("FINISHED", "IN_PLAY", "PAUSED") and ft.get("home") is not None and ft.get("away") is not None:
                 home_score = int(ft["home"])
                 away_score = int(ft["away"])
             else:
@@ -331,9 +358,25 @@ def publish_football_data(
                 fixture.matchday = m.get("matchday")
                 fixture.stage = m.get("stage")
                 fixture.utc_kickoff = kickoff
-                fixture.status = status
-                fixture.home_score = home_score
-                fixture.away_score = away_score
+
+                # Do not erase newer live/finished scores (e.g., from ESPN) when Football-Data lags
+                preserve_finished = (
+                    fixture.status == "FINISHED"
+                    and fixture.home_score is not None
+                    and fixture.away_score is not None
+                    and status != "FINISHED"
+                )
+                preserve_live = (
+                    fixture.status in ("IN_PLAY", "PAUSED")
+                    and fixture.home_score is not None
+                    and fixture.away_score is not None
+                    and status in ("SCHEDULED", "TIMED")
+                )
+                if not preserve_finished and not preserve_live:
+                    fixture.status = status
+                    fixture.home_score = home_score
+                    fixture.away_score = away_score
+
                 fixture.venue = m.get("venue")
                 fixture.source_run_id = run.id
             else:
@@ -862,3 +905,428 @@ def run_upcoming_analysis_job(
         "reports_generated": generated_count,
         "errors": errors,
     }
+
+
+def _map_espn_status(status_type: dict[str, Any]) -> str:
+    name = str(status_type.get("name") or "").upper()
+    state = str(status_type.get("state") or "").lower()
+    completed = bool(status_type.get("completed"))
+
+    if name == "STATUS_POSTPONED":
+        return "POSTPONED"
+    if name in ("STATUS_CANCELED", "STATUS_CANCELLED", "STATUS_ABANDONED"):
+        return "CANCELLED"
+    if completed or state == "post" or name in (
+        "STATUS_FULL_TIME",
+        "STATUS_FINAL",
+        "STATUS_FINAL_AET",
+        "STATUS_FINAL_PEN",
+    ):
+        return "FINISHED"
+    if name == "STATUS_HALFTIME":
+        return "PAUSED"
+    if state == "in" or name in (
+        "STATUS_IN_PROGRESS",
+        "STATUS_FIRST_HALF",
+        "STATUS_SECOND_HALF",
+        "STATUS_OVERTIME",
+        "STATUS_EXTRA_TIME",
+        "STATUS_SHOOTOUT",
+    ):
+        return "IN_PLAY"
+    return "TIMED"
+
+
+def _parse_int_score(raw: Any) -> int | None:
+    if raw is None or raw == "":
+        return None
+    try:
+        val = int(raw)
+        return val if val >= 0 else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _resolve_espn_team(
+    team_obj: dict[str, Any],
+    by_espn_id: dict[str, Team],
+    by_norm: dict[str, Team],
+    by_short: dict[str, Team],
+    by_tla: dict[str, Team],
+) -> Team | None:
+    ext_id = str(team_obj.get("id") or "")
+    if ext_id and ext_id in by_espn_id:
+        return by_espn_id[ext_id]
+
+    for candidate in (
+        team_obj.get("displayName"),
+        team_obj.get("shortDisplayName"),
+        team_obj.get("name"),
+    ):
+        if not candidate:
+            continue
+        norm = _normalize_name(str(candidate))
+        aliased = _ESPN_NAME_ALIASES.get(norm, norm)
+        found = by_norm.get(aliased) or by_short.get(aliased) or by_norm.get(norm)
+        if found is not None:
+            return found
+
+    abbr = str(team_obj.get("abbreviation") or "").upper()
+    return by_tla.get(abbr)
+
+
+def _apply_espn_live_events_in_tx(
+    session: Session,
+    events: list[dict[str, Any]],
+    *,
+    code: str,
+    season_year: int,
+    started_at: datetime,
+    record_noop: bool,
+) -> dict[str, Any]:
+    _acquire_scope_lock(session, f"{code}:{season_year}:live")
+    comp = session.scalar(
+        select(CompetitionSeason).where(
+            CompetitionSeason.code == code,
+            CompetitionSeason.season_year == season_year,
+        )
+    )
+    if comp is None:
+        return {"run_id": None, "fixtures_updated": 0, "events_checked": len(events), "status": "SKIPPED"}
+
+    all_teams = session.scalars(select(Team)).all()
+    teams_by_id = {t.id: t for t in all_teams}
+    by_norm = {_normalize_name(t.name): t for t in all_teams}
+    by_short = {_normalize_name(t.short_name): t for t in all_teams}
+    by_tla = {t.tla.upper(): t for t in all_teams}
+
+    espn_team_maps = session.scalars(
+        select(TeamProviderId).where(TeamProviderId.provider == "espn")
+    ).all()
+    by_espn_id = {m.external_id: teams_by_id[m.team_id] for m in espn_team_maps if m.team_id in teams_by_id}
+
+    season_fixtures = session.scalars(
+        select(Fixture).where(Fixture.competition_season_id == comp.id)
+    ).all()
+    fixtures_by_pair: dict[tuple[int, int], list[Fixture]] = {}
+    for fx in season_fixtures:
+        fixtures_by_pair.setdefault((fx.home_team_id, fx.away_team_id), []).append(fx)
+
+    espn_fx_maps = {
+        m.external_id: m.fixture_id
+        for m in session.scalars(
+            select(FixtureProviderId).where(FixtureProviderId.provider == "espn")
+        ).all()
+    }
+    fixtures_by_id = {fx.id: fx for fx in season_fixtures}
+
+    updated_count = 0
+    matched_count = 0
+
+    for ev in events:
+        ext_event_id = str(ev.get("id") or "")
+        comps = ev.get("competitions") or []
+        if not comps:
+            continue
+        comp_node = comps[0]
+        competitors = comp_node.get("competitors") or []
+        home_comp = next((c for c in competitors if c.get("homeAway") == "home"), None)
+        away_comp = next((c for c in competitors if c.get("homeAway") == "away"), None)
+        if not home_comp or not away_comp:
+            continue
+
+        home_team = _resolve_espn_team(
+            home_comp.get("team") or {}, by_espn_id, by_norm, by_short, by_tla
+        )
+        away_team = _resolve_espn_team(
+            away_comp.get("team") or {}, by_espn_id, by_norm, by_short, by_tla
+        )
+        if not home_team or not away_team:
+            continue
+
+        # Save ESPN team provider IDs cleanly if newly resolved
+        for c_node, resolved in ((home_comp, home_team), (away_comp, away_team)):
+            t_ext = str((c_node.get("team") or {}).get("id") or "")
+            if t_ext and t_ext not in by_espn_id:
+                session.add(
+                    TeamProviderId(team_id=resolved.id, provider="espn", external_id=t_ext)
+                )
+                by_espn_id[t_ext] = resolved
+
+        kickoff_raw = ev.get("date") or comp_node.get("date")
+        ev_kickoff = _parse_utc_iso(str(kickoff_raw)) if kickoff_raw else None
+
+        fixture = None
+        if ext_event_id and ext_event_id in espn_fx_maps:
+            fixture = fixtures_by_id.get(espn_fx_maps[ext_event_id])
+        if fixture is None:
+            pair_candidates = fixtures_by_pair.get((home_team.id, away_team.id), [])
+            if len(pair_candidates) == 1:
+                fixture = pair_candidates[0]
+            elif pair_candidates and ev_kickoff is not None:
+                fixture = min(
+                    pair_candidates,
+                    key=lambda fx: abs(
+                        (
+                            fx.utc_kickoff
+                            if fx.utc_kickoff.tzinfo
+                            else fx.utc_kickoff.replace(tzinfo=timezone.utc)
+                        )
+                        - ev_kickoff
+                    ),
+                )
+                fx_ko = (
+                    fixture.utc_kickoff
+                    if fixture.utc_kickoff.tzinfo
+                    else fixture.utc_kickoff.replace(tzinfo=timezone.utc)
+                )
+                if abs(fx_ko - ev_kickoff) > timedelta(days=10):
+                    fixture = None
+
+        if fixture is None:
+            continue
+
+        matched_count += 1
+        if ext_event_id and ext_event_id not in espn_fx_maps:
+            session.add(
+                FixtureProviderId(fixture_id=fixture.id, provider="espn", external_id=ext_event_id)
+            )
+            espn_fx_maps[ext_event_id] = fixture.id
+
+        status_type = ((ev.get("status") or {}).get("type") or {}) or (
+            (comp_node.get("status") or {}).get("type") or {}
+        )
+        new_status = _map_espn_status(status_type)
+
+        if new_status in ("IN_PLAY", "PAUSED", "FINISHED"):
+            new_home = _parse_int_score(home_comp.get("score"))
+            new_away = _parse_int_score(away_comp.get("score"))
+            if new_status == "FINISHED" and (new_home is None or new_away is None):
+                continue
+        else:
+            new_home = None
+            new_away = None
+
+        # Never downgrade an already finalized fixture with scores back to pre/in-play
+        if (
+            fixture.status == "FINISHED"
+            and fixture.home_score is not None
+            and fixture.away_score is not None
+            and new_status != "FINISHED"
+        ):
+            continue
+
+        changed = (
+            fixture.status != new_status
+            or fixture.home_score != new_home
+            or fixture.away_score != new_away
+        )
+        if changed:
+            fixture.status = new_status
+            fixture.home_score = new_home
+            fixture.away_score = new_away
+            updated_count += 1
+
+    run_id = None
+    if updated_count > 0 or record_noop:
+        now_ts = _utcnow()
+        run = IngestionRun(
+            provider="espn_live",
+            job_name="sync-live",
+            competition_season_id=comp.id,
+            started_at=started_at,
+            finished_at=now_ts,
+            status="SUCCESS",
+            rows_upserted=updated_count,
+            is_complete_table=False,
+        )
+        session.add(run)
+        session.flush()
+        run_id = run.id
+
+    return {
+        "run_id": run_id,
+        "fixtures_updated": updated_count,
+        "events_matched": matched_count,
+        "events_checked": len(events),
+        "status": "SUCCESS",
+    }
+
+
+def apply_espn_live_events(
+    session: Session,
+    events: list[dict[str, Any]],
+    *,
+    code: str = "PL",
+    season_year: int = 2026,
+    started_at: datetime | None = None,
+    record_noop: bool = False,
+) -> dict[str, Any]:
+    start_ts = started_at or _utcnow()
+    if session.in_transaction():
+        res = _apply_espn_live_events_in_tx(
+            session,
+            events,
+            code=code,
+            season_year=season_year,
+            started_at=start_ts,
+            record_noop=record_noop,
+        )
+        session.commit()
+        return res
+
+    with session.begin():
+        return _apply_espn_live_events_in_tx(
+            session,
+            events,
+            code=code,
+            season_year=season_year,
+            started_at=start_ts,
+            record_noop=record_noop,
+        )
+
+
+def fetch_espn_events(
+    dates: list[str] | None = None,
+    *,
+    timeout: float = 5.0,
+) -> list[dict[str, Any]]:
+    seen_ids: set[str] = set()
+    collected: list[dict[str, Any]] = []
+    queries: list[dict[str, str]] = [{}]
+    for d in (dates or [])[:3]:
+        queries.append({"dates": d})
+
+    with httpx.Client(timeout=timeout) as client:
+        for params in queries:
+            resp = client.get(ESPN_SCOREBOARD_URL, params=params or None)
+            resp.raise_for_status()
+            for ev in resp.json().get("events", []):
+                ev_id = str(ev.get("id") or "")
+                if ev_id and ev_id in seen_ids:
+                    continue
+                if ev_id:
+                    seen_ids.add(ev_id)
+                collected.append(ev)
+    return collected
+
+
+def _find_open_live_dates(
+    db: Session,
+    *,
+    code: str = "PL",
+    season_year: int = 2026,
+    now_ts: datetime | None = None,
+) -> list[str]:
+    now_val = now_ts or _utcnow()
+    comp = db.scalar(
+        select(CompetitionSeason).where(
+            CompetitionSeason.code == code,
+            CompetitionSeason.season_year == season_year,
+        )
+    )
+    if comp is None:
+        return []
+
+    open_kickoffs = db.scalars(
+        select(Fixture.utc_kickoff).where(
+            Fixture.competition_season_id == comp.id,
+            Fixture.status.notin_(["FINISHED", "CANCELLED", "POSTPONED"]),
+            Fixture.utc_kickoff <= now_val + timedelta(minutes=5),
+            or_cond := (
+                (Fixture.utc_kickoff >= now_val - timedelta(days=7))
+                | (Fixture.status.in_(["IN_PLAY", "PAUSED"]))
+            ),
+        )
+    ).all()
+    _ = or_cond
+
+    dates: list[str] = []
+    for ko in open_kickoffs:
+        ko_utc = ko if ko.tzinfo else ko.replace(tzinfo=timezone.utc)
+        d_str = ko_utc.astimezone(timezone.utc).strftime("%Y%m%d")
+        if d_str not in dates:
+            dates.append(d_str)
+    return dates
+
+
+def fetch_and_sync_espn_live(
+    session_factory,
+    *,
+    season: int = 2026,
+    code: str = "PL",
+    record_noop: bool = True,
+    force: bool = False,
+) -> dict[str, Any]:
+    started_at = _utcnow()
+    with session_factory() as session:
+        open_dates = _find_open_live_dates(session, code=code, season_year=season, now_ts=started_at)
+
+    if not open_dates and not force:
+        return {
+            "run_id": None,
+            "fixtures_updated": 0,
+            "events_matched": 0,
+            "events_checked": 0,
+            "status": "SKIPPED_NO_OPEN_MATCHES",
+        }
+
+    try:
+        events = fetch_espn_events(open_dates, timeout=12.0)
+        with session_factory() as session:
+            return apply_espn_live_events(
+                session,
+                events,
+                code=code,
+                season_year=season,
+                started_at=started_at,
+                record_noop=record_noop,
+            )
+    except Exception as exc:
+        record_failed_run(
+            session_factory,
+            provider="espn_live",
+            job_name="sync-live",
+            error_summary=str(exc),
+            started_at=started_at,
+            code=code,
+            season_year=season,
+        )
+        raise
+
+
+def maybe_refresh_live_scores(
+    db: Session,
+    *,
+    code: str = "PL",
+    season_year: int = 2026,
+    min_interval_seconds: int = 45,
+) -> dict[str, Any] | None:
+    """Rate-limited on-demand ESPN live score refresh called on public page reads."""
+    now_ts = _utcnow()
+    cache_key = f"{code}:{season_year}"
+
+    with _LIVE_SYNC_LOCK:
+        last_at = _LAST_LIVE_SYNC_AT.get(cache_key)
+        if last_at is not None and (now_ts - last_at).total_seconds() < min_interval_seconds:
+            return None
+        open_dates = _find_open_live_dates(db, code=code, season_year=season_year, now_ts=now_ts)
+        if not open_dates:
+            _LAST_LIVE_SYNC_AT[cache_key] = now_ts
+            return None
+        _LAST_LIVE_SYNC_AT[cache_key] = now_ts
+
+    try:
+        events = fetch_espn_events(open_dates, timeout=4.0)
+        return apply_espn_live_events(
+            db,
+            events,
+            code=code,
+            season_year=season_year,
+            started_at=now_ts,
+            record_noop=False,
+        )
+    except Exception as exc:
+        logger.warning("On-demand ESPN live score check failed: %s", exc)
+        db.rollback()
+        return None

@@ -4,7 +4,7 @@ on:
   schedule:
     # Runs every 6 hours (15 min after sync-primary so fresh standings/results are already published)
     # Adjust the hour step (e.g. */4 or */2) to change cadence
-    - cron: "15 */6 * * *"
+    - cron: "32 */6 * * *"
   workflow_dispatch:
     inputs:
       window_hours:

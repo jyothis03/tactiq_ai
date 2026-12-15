@@ -23,6 +23,7 @@ if str(project_root) not in sys.path:
 
 from backend.app.db.session import make_engine
 from backend.jobs.ingestion import (
+    fetch_and_sync_espn_live,
     fetch_and_sync_primary,
     fetch_and_sync_stats,
     record_failed_run,
@@ -37,6 +38,10 @@ def main() -> int:
 
     p_primary = sub.add_parser("sync-primary", help="Sync fixtures and standings from Football-Data.org")
     p_primary.add_argument("--season", type=int, default=2026)
+
+    p_live = sub.add_parser("sync-live", help="Sync live and recently completed scores from ESPN scoreboard")
+    p_live.add_argument("--season", type=int, default=2026)
+    p_live.add_argument("--force", action="store_true", help="Fetch ESPN even if no open kickoff window exists")
 
     p_stats = sub.add_parser("sync-stats", help="Sync optional team stats from StrikerAPI")
     p_stats.add_argument("--season", type=int, default=2026)
@@ -60,6 +65,11 @@ def main() -> int:
 
     if args.command == "sync-primary":
         result = fetch_and_sync_primary(session_factory, season=args.season)
+        print(json.dumps(result, indent=2))
+        return 0
+
+    if args.command == "sync-live":
+        result = fetch_and_sync_espn_live(session_factory, season=args.season, record_noop=True, force=args.force)
         print(json.dumps(result, indent=2))
         return 0
 

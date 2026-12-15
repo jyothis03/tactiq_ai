@@ -21,10 +21,22 @@ from backend.app.db.models import (
 )
 
 STALE_THRESHOLD_HOURS = 12
+LIVE_GUARD_HOURS = 2
 
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def is_fixture_live(fx: Fixture, now_utc: datetime | None = None) -> bool:
+    """Only classify IN_PLAY/PAUSED matches as LIVE within 2 hours of kickoff."""
+    if fx.status not in ("IN_PLAY", "PAUSED"):
+        return False
+    raw_now = now_utc or _utcnow()
+    now_val = raw_now if raw_now.tzinfo else raw_now.replace(tzinfo=timezone.utc)
+    ko = fx.utc_kickoff if fx.utc_kickoff.tzinfo else fx.utc_kickoff.replace(tzinfo=timezone.utc)
+    elapsed = now_val - ko
+    return timedelta(minutes=-5) <= elapsed <= timedelta(hours=LIVE_GUARD_HOURS)
 
 
 def _serialize_team(team: Team) -> dict[str, Any]:
@@ -125,6 +137,17 @@ def get_season_freshness(
         .limit(1)
     )
 
+    last_live = db.scalar(
+        select(IngestionRun)
+        .where(
+            IngestionRun.competition_season_id == comp.id,
+            IngestionRun.job_name == "sync-live",
+            IngestionRun.status == "SUCCESS",
+        )
+        .order_by(desc(IngestionRun.finished_at))
+        .limit(1)
+    )
+
     last_refresh_dt = last_primary.finished_at if last_primary else None
     is_stale = True
     if last_refresh_dt is not None:
@@ -150,6 +173,9 @@ def get_season_freshness(
             last_analysis.finished_at.isoformat()
             if last_analysis and last_analysis.finished_at
             else None
+        ),
+        "last_live_refresh": (
+            last_live.finished_at.isoformat() if last_live and last_live.finished_at else None
         ),
         "standings_published_at": standings_pub.isoformat() if standings_pub else None,
         "fixtures_count": fixtures_count,
@@ -386,6 +412,7 @@ def get_fixtures_list(
                 "stage": fx.stage,
                 "utc_kickoff": fx.utc_kickoff.isoformat(),
                 "status": fx.status,
+                "is_live": is_fixture_live(fx),
                 "home_score": fx.home_score,
                 "away_score": fx.away_score,
                 "venue": fx.venue,
@@ -504,6 +531,7 @@ def get_match_detail_payload(db: Session, match_id: int) -> dict[str, Any] | Non
             "stage": fx.stage,
             "utc_kickoff": fx.utc_kickoff.isoformat(),
             "status": fx.status,
+            "is_live": is_fixture_live(fx),
             "home_score": fx.home_score,
             "away_score": fx.away_score,
             "venue": fx.venue,
